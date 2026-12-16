@@ -33,7 +33,6 @@ set(DRUM_INSERT_CORE_SOURCES
 
 set(DRUM_INSERT_COMPILE_DEFINITIONS
     JUCE_PLUGINHOST_VST3=1
-    JUCE_PLUGINHOST_AU=1
     JUCE_PLUGINHOST_VST=0
     JUCE_PLUGINHOST_LADSPA=0
     JUCE_PLUGINHOST_LV2=0
@@ -50,12 +49,16 @@ set(DRUM_INSERT_JUCE_MODULES
     juce::juce_gui_extra
     juce::juce_dsp)
 
+# Audio Unit hosting (macOS). PLUGINHOST_AU makes JUCE define JUCE_PLUGINHOST_AU=1 and link
+# CoreAudioKit/AudioUnit for every target that hosts plugins.
+
 # ---------------------------------------------------------------------------------------------
 # Out-of-process plugin scanner, shipped inside the plugin bundle
 juce_add_gui_app(DrumInsertScanner
     PRODUCT_NAME "DrumInsertScanner"
     COMPANY_NAME "vfxchris581"
     BUNDLE_ID "com.vfxchris581.druminsert.scanner"
+    PLUGINHOST_AU TRUE
     PLIST_TO_MERGE "<plist><dict><key>LSUIElement</key><true/></dict></plist>")
 target_sources(DrumInsertScanner PRIVATE scanner/ScannerMain.cpp)
 target_compile_definitions(DrumInsertScanner PRIVATE ${DRUM_INSERT_COMPILE_DEFINITIONS}
@@ -80,6 +83,7 @@ juce_add_plugin(DrumInsert
     IS_MIDI_EFFECT FALSE
     EDITOR_WANTS_KEYBOARD_FOCUS TRUE
     VST3_CATEGORIES Instrument Drum
+    PLUGINHOST_AU TRUE
     FORMATS VST3)
 
 target_sources(DrumInsert PRIVATE ${DRUM_INSERT_CORE_SOURCES})

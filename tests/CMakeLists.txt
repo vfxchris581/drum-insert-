@@ -15,7 +15,7 @@ target_link_libraries(DITestInstrument PRIVATE juce::juce_audio_processors
     PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
 
 # Test runner: compiles the same engine sources as the plugin.
-juce_add_console_app(DrumInsertTests PRODUCT_NAME "DrumInsertTests")
+juce_add_console_app(DrumInsertTests PRODUCT_NAME "DrumInsertTests" PLUGINHOST_AU TRUE)
 list(TRANSFORM DRUM_INSERT_CORE_SOURCES PREPEND "${PROJECT_SOURCE_DIR}/" OUTPUT_VARIABLE _core_sources)
 target_sources(DrumInsertTests PRIVATE
     ${_core_sources}
