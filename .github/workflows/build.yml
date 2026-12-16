@@ -78,7 +78,7 @@ jobs:
         shell: bash
         run: |
           curl -fsSL -o pluginval.zip "https://github.com/Tracktion/pluginval/releases/download/${PLUGINVAL_VERSION}/${{ matrix.pluginval }}"
-          unzip -q pluginval.zip -d pluginval
+          mkdir -p pluginval && (cd pluginval && cmake -E tar xf ../pluginval.zip)
           PV="pluginval/${{ matrix.pluginval_exe }}"
           chmod +x "$PV" || true
           if [ "$RUNNER_OS" = "Linux" ]; then
@@ -96,6 +96,7 @@ jobs:
 
       - name: Upload plugin
         if: runner.os != 'Linux'
+        continue-on-error: true   # the account's artifact storage quota must not fail the build
         uses: actions/upload-artifact@v4
         with:
           name: DrumInsert-VST3-${{ runner.os }}
@@ -103,6 +104,7 @@ jobs:
 
       - name: Upload pluginval logs
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: pluginval-logs-${{ runner.os }}
