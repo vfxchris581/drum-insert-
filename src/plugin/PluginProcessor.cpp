@@ -27,6 +27,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout DrumInsertProcessor::makePar
 {
     juce::AudioProcessorValueTreeState::ParameterLayout layout;
     InstrumentRack::addParameters (layout);
+    GeneratorController::addParameters (layout);
     return layout;
 }
 
@@ -50,6 +51,7 @@ DrumInsertProcessor::DrumInsertProcessor()
     livePattern.publish (std::make_unique<Pattern> (patternCopy), retirement);
     editorModel = std::make_unique<EditorModel> ([this] (const Pattern& p) { setPattern (p); });
     editorModel->publish();
+    generator = std::make_unique<GeneratorController> (parameters, *editorModel, [this] { return getTransportBpm(); });
 
     for (auto& m : slotMidi)
         m.ensureSize (midiBytesPerSlot);
@@ -58,6 +60,7 @@ DrumInsertProcessor::DrumInsertProcessor()
 DrumInsertProcessor::~DrumInsertProcessor()
 {
     *alive = false;
+    generator.reset();
     windowManager->closeAll();
     rack.onLatencyChanged = nullptr;
     rack.onInstanceAboutToBeRemoved = nullptr; // windowManager is destroyed before the rack
@@ -142,6 +145,8 @@ void DrumInsertProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     const auto ppqPerSample = bpm / (60.0 * currentSampleRate);
 
     transportPlaying.store (playing, std::memory_order_relaxed);
+    if (bpm > 0.0)
+        transportBpm.store (bpm, std::memory_order_relaxed);
     transportPpq.store (ppqAtStart, std::memory_order_relaxed);
 
     const auto* pattern = livePattern.getForAudio();
@@ -425,6 +430,7 @@ void DrumInsertProcessor::getStateInformation (juce::MemoryBlock& dest)
     root.appendChild (parameters.copyState(), nullptr);
     root.appendChild (rack.saveState(), nullptr);
     root.appendChild (editorModel->toValueTree(), nullptr);
+    root.appendChild (generator->toValueTree(), nullptr);
 
     if (auto xml = root.createXml())
         copyXmlToBinary (*xml, dest);
@@ -444,6 +450,9 @@ void DrumInsertProcessor::setStateInformation (const void* data, int sizeInBytes
 
     if (auto params = root.getChildWithName (parameters.state.getType()); params.isValid())
         parameters.replaceState (params);
+
+    generator->restore (root.getChildWithName ("GENERATOR").isValid() ? root.getChildWithName ("GENERATOR")
+                                                                      : juce::ValueTree ("GENERATOR"));
 
     if (auto editorState = root.getChildWithName ("DRUMEDITOR"); editorState.isValid())
     {

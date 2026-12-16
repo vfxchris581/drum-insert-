@@ -60,6 +60,27 @@ int DrumDocument::add (DrumNote n)
     return find (n.id) != nullptr ? n.id : 0;
 }
 
+NoteIds DrumDocument::addAll (std::vector<DrumNote> notesToAdd)
+{
+    NoteIds ids;
+    for (auto& n : notesToAdd)
+    {
+        if (! (n.start >= -eps && n.start < lengthPpq - eps))
+            continue;
+        n.id = nextId++;
+        ids.insert (n.id);
+        notes.push_back (n);
+    }
+
+    normalise();
+
+    NoteIds kept;
+    for (auto id : ids)
+        if (find (id) != nullptr)
+            kept.insert (id);
+    return kept;
+}
+
 void DrumDocument::remove (const NoteIds& ids)
 {
     notes.erase (std::remove_if (notes.begin(), notes.end(), [&ids] (const DrumNote& n) { return ids.count (n.id) > 0; }),

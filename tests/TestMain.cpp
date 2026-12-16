@@ -2,6 +2,7 @@
 #include <cstdio>
 
 #include "plugin/PluginProcessor.h"
+#include "generator/GrooveGenerator.h"
 
 // `DrumInsertTests --screenshot out.png` renders the real editor with two hosted instruments.
 static int renderScreenshot (const juce::File& out)
@@ -26,22 +27,10 @@ static int renderScreenshot (const juce::File& out)
     proc.getRack().setMidiChannel (1, 2);
     proc.getRack().setOutputRoute (1, di::OutputRoute::mainAndAux);
 
-    // A short metal groove so the editor has something to show.
-    auto& model = proc.getEditorModel();
-    model.perform ("Demo", [] (di::DrumDocument& d, di::DrumMap& map)
-    {
-        auto lane = [&] (di::DrumRole r) { for (auto& l : map.getLanes()) if (l.role == r) return l.uid; return 0; };
-        for (int i = 0; i < 64; ++i)
-        {
-            const double t = i * 0.25;
-            d.add ({ 0, lane (di::DrumRole::kick), t, 0.25, 100 + (i % 2) * 15 });
-            if (i % 8 == 4) d.add ({ 0, lane (di::DrumRole::snare), t, 0.25, 120 });
-            if (i % 2 == 0) d.add ({ 0, lane (di::DrumRole::china), t, 0.25, 90 + (i % 4) * 8 });
-        }
-        d.add ({ 0, lane (di::DrumRole::crash1), 0.0, 0.25, 127 });
-        for (int i = 0; i < 8; ++i)
-            d.add ({ 0, lane (i < 4 ? di::DrumRole::tom1 : di::DrumRole::floorTom1), 14.0 + i * 0.25, 0.25, 100 + i * 3 });
-    });
+    // A generated groove so the editor has something to show.
+    if (auto* style = proc.getParameters().getParameter ("gen_style"))
+        style->setValueNotifyingHost (style->convertTo0to1 ((float) di::MetalStyle::death));
+    proc.getGenerator().generate();
 
     auto snapshot = [] (juce::Component& c, const juce::File& file)
     {
@@ -64,15 +53,95 @@ static int renderScreenshot (const juce::File& out)
     juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
     ok = snapshot (*editor, out.getSiblingFile (out.getFileNameWithoutExtension() + "-editor.png")) && ok;
 
+    for (auto* child : editor->getChildren())
+        if (auto* b = dynamic_cast<juce::TextButton*> (child); b != nullptr && b->getButtonText() == "Generator")
+            b->triggerClick();
+    juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
+    ok = snapshot (*editor, out.getSiblingFile (out.getFileNameWithoutExtension() + "-generator.png")) && ok;
+
     editor.reset();
     proc.releaseResources();
     mapsDir.getFile().deleteRecursively();
     return ok ? 0 : 1;
 }
 
+// `DrumInsertTests --tab <style 0-13> [bars] [seed]` prints a generated groove as drum tab.
+// `DrumInsertTests --export-midi <folder>` writes one General MIDI file per style.
+static int printTab (int style, int bars, int seed)
+{
+    di::GeneratorSettings s;
+    s.style = (di::MetalStyle) juce::jlimit (0, di::numMetalStyles - 1, style);
+    s.seed = seed;
+    const auto g = di::GrooveGenerator::generate (s, 4, 4, 0, bars);
+    const di::DrumRole rows[] = { di::DrumRole::crash1, di::DrumRole::china, di::DrumRole::ride, di::DrumRole::rideBell,
+                                  di::DrumRole::hihatOpen, di::DrumRole::hihatClosed, di::DrumRole::hihatPedal,
+                                  di::DrumRole::tom1, di::DrumRole::tom2, di::DrumRole::tom3, di::DrumRole::floorTom1,
+                                  di::DrumRole::floorTom2, di::DrumRole::snare, di::DrumRole::kick };
+    std::printf ("%s, seed %d\n", di::toString (s.style).toRawUTF8(), seed);
+    for (int b = 0; b < bars; ++b)
+        std::printf ("bar %d: %s%s\n", b + 1, di::toString (g.bars[(size_t) b].type).toRawUTF8(), g.bars[(size_t) b].fill ? " + fill" : "");
+    for (auto role : rows)
+    {
+        juce::String line = di::toString (role).paddedRight (' ', 12) + "|";
+        bool any = false;
+        for (int b = 0; b < bars; ++b)
+        {
+            for (int i = 0; i < 16; ++i)
+            {
+                char c = '-';
+                for (const auto& h : g.hits)
+                    if (h.role == role && h.start >= b * 4.0 + i * 0.25 - 1.0e-9 && h.start < b * 4.0 + (i + 1) * 0.25 - 1.0e-9)
+                    { c = h.velocity < 60 ? 'g' : (std::abs (std::fmod (h.start, 0.25)) > 1.0e-6 ? 't' : 'x'); any = true; }
+                line << c;
+            }
+            line << "|";
+        }
+        if (any) std::printf ("%s\n", line.toRawUTF8());
+    }
+    return 0;
+}
+
+static int exportMidi (const juce::File& folder)
+{
+    folder.createDirectory();
+    const auto map = di::DrumMap::generalMidiKit();
+    for (int st = 0; st < di::numMetalStyles; ++st)
+    {
+        di::GeneratorSettings s;
+        s.style = (di::MetalStyle) st;
+        s.bpm = st == (int) di::MetalStyle::doom ? 70.0 : 170.0;
+        const auto g = di::GrooveGenerator::generate (s, 4, 4, 0, 16);
+        juce::MidiMessageSequence seq;
+        seq.addEvent (juce::MidiMessage::tempoMetaEvent ((int) (60000000.0 / s.bpm)), 0);
+        for (const auto& h : g.hits)
+        {
+            int note = 36;
+            for (const auto& l : map.getLanes())
+                if (l.role == h.role) { note = l.note; break; }
+            seq.addEvent (juce::MidiMessage::noteOn (10, note, (juce::uint8) h.velocity), h.start * 960.0);
+            seq.addEvent (juce::MidiMessage::noteOff (10, note), (h.start + h.length) * 960.0 - 1.0);
+        }
+        seq.updateMatchedPairs();
+        juce::MidiFile file;
+        file.setTicksPerQuarterNote (960);
+        file.addTrack (seq);
+        auto out = folder.getChildFile (di::toString (s.style).replace (" ", "_") + ".mid");
+        out.deleteFile();
+        juce::FileOutputStream stream (out);
+        file.writeTo (stream);
+    }
+    return 0;
+}
+
 int main (int argc, char** argv)
 {
     const juce::ScopedJuceInitialiser_GUI juceInit;
+
+    if (argc > 2 && juce::String (argv[1]) == "--tab")
+        return printTab (juce::String (argv[2]).getIntValue(), argc > 3 ? juce::String (argv[3]).getIntValue() : 4,
+                         argc > 4 ? juce::String (argv[4]).getIntValue() : 1);
+    if (argc > 2 && juce::String (argv[1]) == "--export-midi")
+        return exportMidi (juce::File::getCurrentWorkingDirectory().getChildFile (argv[2]));
 
     if (argc > 2 && juce::String (argv[1]) == "--screenshot")
         return renderScreenshot (juce::File::getCurrentWorkingDirectory().getChildFile (argv[2]));

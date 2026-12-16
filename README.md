@@ -25,8 +25,8 @@ a phase is only "done" when it has working code **and** automated tests.
 | 2 | Multi-instrument hosting engine | ✅ Done and tested with a real VST3 instrument (see below) |
 | 3 | Real-time MIDI routing + audio return | ✅ Done and tested |
 | 4 | MIDI drum editor (drum grid / step sequencer, piano roll, velocity, drum maps) + automatic instrument note maps | ✅ Done and tested |
-| 5 | Metal drum generator | ⏳ Next |
-| 6 | Humanisation, live MIDI modification controls (knob panel) | ⏳ |
+| 5 | Metal drum generator (14 styles, knob panel, live regeneration) | ✅ Done and tested |
+| 6 | Humanisation, dedicated double bass / snare / cymbal control sections | ⏳ Next |
 | 7 | Presets, MIDI export/drag-and-drop, drum maps, multi-out mapping | ⏳ (project save/restore of the rack is already done) |
 | 8 | Performance work + DAW compatibility matrix | ⏳ |
 | 9 | Windows installer, macOS DMG, signing/notarisation | ⏳ |
@@ -61,6 +61,21 @@ a phase is only "done" when it has working code **and** automated tests.
   3. otherwise it falls back to General MIDI and the slot shows a warning so you can check and save.
   Lanes whose kit piece the instrument doesn't have keep their note and are listed in the Map menu.
 - **MIDI loop import**: load a `.mid` file into the editor, synced to the DAW.
+- **Metal groove generator** (Generator tab): Thrash, Death, Technical Death, Progressive,
+  Metalcore, Deathcore, Black, Power, Groove, Traditional Heavy, Djent, Melodic Death, Doom,
+  Industrial. It is built from real drumming vocabulary: backbeats, continuous double bass
+  (16ths or 16th triplets) and bursts, gallops, thrash skank beats, traditional, hammer, bomb
+  and gravity blasts, half-time grooves and breakdowns, djent odd-length kick figures across
+  the bar line, doom crawls and industrial grooves. Bars are arranged in phrases that change
+  section part-way, vary from bar to bar, crash on one and end in fills (tom runs, snare
+  builds, 32nd rolls, kick/snare/tom triplets). Odd meters are grouped musically (7/8 = 3+2+2…).
+- **The 3×3 knob panel** (Intensity, Double Bass, Blasts, Fills, Complexity, Ghost Notes,
+  Cymbals, Accents, Variation) plus Style, Feel, Main cymbal and Phrase. All of them are DAW
+  parameters, so they can be automated. With **Live** on, moving a knob regenerates the
+  groove while the DAW keeps playing, and the whole knob move is one undo step.
+- Generate into the whole loop or chosen bars, or make a new variation of only the kick,
+  snare, cymbals or toms/fills. Everything lands in the Drum Editor, so it is all editable,
+  and it plays through each instrument's own note map.
 - **Audio return**: per-slot level/pan, main stereo mix and 8 optional stereo outputs,
   plugin latency reported to the DAW, and slots time-aligned (latency compensation).
 - **Project save/restore**: hosted instruments, their full internal state, routing and the
@@ -90,7 +105,7 @@ at strictness 5, and uploads the zipped VST3 as a build artifact.
 
 ## Tests
 
-`DrumInsertTests` runs 1,100+ checks, including:
+`DrumInsertTests` runs 2,600+ checks, including:
 
 - the MIDI scheduler at 44.1 / 48 / 88.2 / 96 / 192 kHz and 32 to 1000-sample blocks, tempo
   changes, loops, locates, and a randomised stress run that checks no note is ever stuck or doubled;
@@ -107,6 +122,12 @@ at strictness 5, and uploads the zipped VST3 as a build artifact.
 - instrument recognition through the real VST3 path: the test instrument reports a
   non-General-MIDI note layout, and the tests check that lanes are re-mapped to it, that notes
   drawn in the editor play the right sound, and that a saved user map wins.
+
+- the generator: every style × 10 meters × feels × extreme knob settings produces valid
+  grooves; blast and double-bass densities; knobs at 0 really remove blasts / double bass;
+  half-time snare placement; skank-beat structure; phrase fills and crashes; bars that vary;
+  part-only and bar-range regeneration leaving everything else untouched; live knob gestures
+  as single undo steps; project restore never regenerating over saved notes.
 
 **Which instruments report their note names is up to each instrument's maker.** It is not
 known yet whether Superior Drummer 3, SSD5, EZdrummer 3, RS Drums or Kontakt do. That is

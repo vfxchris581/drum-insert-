@@ -47,6 +47,8 @@ public:
 
     /** Adds a note (id assigned, values clamped). Returns its id, or 0 if outside the loop. */
     int add (DrumNote n);
+    /** Adds many notes with one normalisation pass. Returns the ids of those kept. */
+    NoteIds addAll (std::vector<DrumNote> notesToAdd);
     void remove (const NoteIds&);
     void removeLane (int laneUid);
     void clear() { notes.clear(); }

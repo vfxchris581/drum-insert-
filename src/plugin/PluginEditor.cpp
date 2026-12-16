@@ -11,7 +11,7 @@ namespace
 }
 
 DrumInsertEditor::DrumInsertEditor (DrumInsertProcessor& p)
-    : AudioProcessorEditor (p), processor (p), editorPanel (p)
+    : AudioProcessorEditor (p), processor (p), editorPanel (p), generatorPanel (p)
 {
     setLookAndFeel (&lookAndFeel);
 
@@ -39,14 +39,16 @@ DrumInsertEditor::DrumInsertEditor (DrumInsertProcessor& p)
     for (int i = 0; i < DrumInsertProcessor::numSlots; ++i)
         rackContent.addAndMakeVisible (strips.add (new SlotStrip (processor, i)));
 
-    for (auto* tab : { &rackTab, &editorTab })
+    for (auto* tab : { &rackTab, &editorTab, &generatorTab })
     {
         tab->setRadioGroupId (2001);
         addAndMakeVisible (*tab);
     }
     rackTab.onClick = [this] { showPage (0); };
     editorTab.onClick = [this] { showPage (1); };
+    generatorTab.onClick = [this] { showPage (2); };
     addChildComponent (editorPanel);
+    addChildComponent (generatorPanel);
 
     rackViewport.setViewedComponent (&rackContent, false);
     rackViewport.setScrollBarsShown (true, false);
@@ -102,8 +104,10 @@ void DrumInsertEditor::showPage (int page)
     currentPage = page;
     rackTab.setToggleState (page == 0, juce::dontSendNotification);
     editorTab.setToggleState (page == 1, juce::dontSendNotification);
+    generatorTab.setToggleState (page == 2, juce::dontSendNotification);
     rackViewport.setVisible (page == 0);
     editorPanel.setVisible (page == 1);
+    generatorPanel.setVisible (page == 2);
     if (page == 1 && editorPanel.getGrid().isShowing())
         editorPanel.getGrid().grabKeyboardFocus();
 }
@@ -217,10 +221,12 @@ void DrumInsertEditor::resized()
     auto r = getLocalBounds();
 
     auto header = r.removeFromTop (headerH).reduced (margin, 10);
-    titleLabel.setBounds (header.removeFromLeft (170));
+    titleLabel.setBounds (header.removeFromLeft (165));
     rackTab.setBounds (header.removeFromLeft (110));
     header.removeFromLeft (4);
     editorTab.setBounds (header.removeFromLeft (110));
+    header.removeFromLeft (4);
+    generatorTab.setBounds (header.removeFromLeft (110));
     header.removeFromLeft (18);
     scanButton.setBounds (header.removeFromLeft (120));
     header.removeFromLeft (10);
@@ -243,6 +249,7 @@ void DrumInsertEditor::resized()
     patternLabel.setBounds (footer);
 
     editorPanel.setBounds (r);
+    generatorPanel.setBounds (r);
     rackViewport.setBounds (r.reduced (margin, margin));
     const auto width = rackViewport.getMaximumVisibleWidth();
     const auto stripH = SlotStrip::preferredHeight;

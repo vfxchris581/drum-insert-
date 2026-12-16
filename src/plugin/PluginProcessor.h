@@ -4,6 +4,7 @@
 #include "../core/Pattern.h"
 #include "../core/Retirement.h"
 #include "../editor/EditorModel.h"
+#include "../generator/GeneratorController.h"
 #include "../host/InstrumentRack.h"
 #include "../host/PluginScanManager.h"
 #include "../host/InstrumentRecognizer.h"
@@ -51,6 +52,8 @@ public:
     juce::AudioProcessorValueTreeState& getParameters() noexcept { return parameters; }
     PluginWindowManager& getWindowManager() noexcept { return *windowManager; }
     EditorModel& getEditorModel() noexcept { return *editorModel; }
+    GeneratorController& getGenerator() noexcept { return *generator; }
+    double getTransportBpm() const noexcept { return transportBpm.load (std::memory_order_relaxed); }
 
     // --- instruments and their note maps ------------------------------------------------
     struct SlotMapInfo
@@ -104,6 +107,8 @@ private:
     mutable juce::CriticalSection patternLock;   // guards patternCopy (never the audio thread)
     Pattern patternCopy;
     std::unique_ptr<EditorModel> editorModel;
+    std::unique_ptr<GeneratorController> generator;
+    std::atomic<double> transportBpm { 120.0 };
     std::unique_ptr<InstrumentRecognizer> recognizer = std::make_unique<InstrumentRecognizer>();
     std::array<SlotMapInfo, (size_t) numSlots> slotMapInfo;
     std::array<InstrumentMap, (size_t) numSlots> slotInstrumentMaps;
