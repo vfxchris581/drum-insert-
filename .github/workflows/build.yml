@@ -1,0 +1,110 @@
+name: Build and test
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BUILD_TYPE: Release
+  PLUGINVAL_VERSION: v1.0.4
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x64
+            os: windows-latest
+            pluginval: pluginval_Windows.zip
+            pluginval_exe: pluginval.exe
+          - name: macOS universal (Apple Silicon + Intel)
+            os: macos-latest
+            pluginval: pluginval_macOS.zip
+            pluginval_exe: pluginval.app/Contents/MacOS/pluginval
+          - name: Linux x64 (CI only)
+            os: ubuntu-24.04
+            pluginval: pluginval_Linux.zip
+            pluginval_exe: pluginval
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libasound2-dev libx11-dev libxext-dev libxinerama-dev \
+            libxrandr-dev libxcursor-dev libxi-dev libxcomposite-dev libxrender-dev libfreetype-dev \
+            libfontconfig1-dev libgl1-mesa-dev xvfb
+
+      - name: Configure
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then GEN="-G Ninja"; else GEN=""; fi
+          cmake -S . -B build $GEN -DCMAKE_BUILD_TYPE=$BUILD_TYPE
+
+      - name: Build
+        run: cmake --build build --config ${{ env.BUILD_TYPE }} --parallel 4
+
+      - name: Unit and hosting tests
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run -a ctest --test-dir build -C $BUILD_TYPE --output-on-failure
+          else
+            ctest --test-dir build -C $BUILD_TYPE --output-on-failure
+          fi
+
+      - name: Locate plugin
+        id: locate
+        shell: bash
+        run: |
+          BUNDLE=$(find build/DrumInsert_artefacts -name "Drum Insert.vst3" -maxdepth 4 | head -n 1)
+          echo "Found: $BUNDLE"
+          test -n "$BUNDLE"
+          ls -R "$BUNDLE"
+          echo "bundle=$BUNDLE" >> "$GITHUB_OUTPUT"
+
+      - name: Validate with pluginval
+        shell: bash
+        run: |
+          curl -fsSL -o pluginval.zip "https://github.com/Tracktion/pluginval/releases/download/${PLUGINVAL_VERSION}/${{ matrix.pluginval }}"
+          unzip -q pluginval.zip -d pluginval
+          PV="pluginval/${{ matrix.pluginval_exe }}"
+          chmod +x "$PV" || true
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run -a "$PV" --strictness-level 5 --validate-in-process --output-dir pluginval-logs --validate "${{ steps.locate.outputs.bundle }}"
+          else
+            "$PV" --strictness-level 5 --validate-in-process --output-dir pluginval-logs --validate "${{ steps.locate.outputs.bundle }}"
+          fi
+
+      - name: Package plugin
+        if: runner.os != 'Linux'
+        shell: bash
+        run: |
+          BUNDLE="${{ steps.locate.outputs.bundle }}"
+          (cd "$(dirname "$BUNDLE")" && cmake -E tar cf "$GITHUB_WORKSPACE/DrumInsert-VST3-${RUNNER_OS}.zip" --format=zip "Drum Insert.vst3")
+
+      - name: Upload plugin
+        if: runner.os != 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: DrumInsert-VST3-${{ runner.os }}
+          path: DrumInsert-VST3-${{ runner.os }}.zip
+
+      - name: Upload pluginval logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pluginval-logs-${{ runner.os }}
+          path: pluginval-logs
+          if-no-files-found: ignore

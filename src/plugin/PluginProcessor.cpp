@@ -1,0 +1,361 @@
+#include "PluginProcessor.h"
+#include "PluginEditor.h"
+#include "../core/MidiFileImport.h"
+#include "../ui/PluginWindowManager.h"
+
+namespace di
+{
+
+namespace
+{
+    const juce::Identifier idRoot ("DRUMINSERT"), idVersion ("version");
+    constexpr int stateVersion = 1;
+    constexpr int midiBytesPerSlot = 16384;
+}
+
+DrumInsertProcessor::BusesProperties DrumInsertProcessor::makeBuses()
+{
+    auto buses = BusesProperties().withOutput ("Main", juce::AudioChannelSet::stereo(), true);
+
+    for (int i = 0; i < numSlots; ++i)
+        buses = buses.withOutput ("Slot " + juce::String (i + 1), juce::AudioChannelSet::stereo(), false);
+
+    return buses;
+}
+
+juce::AudioProcessorValueTreeState::ParameterLayout DrumInsertProcessor::makeParameters()
+{
+    juce::AudioProcessorValueTreeState::ParameterLayout layout;
+    InstrumentRack::addParameters (layout);
+    return layout;
+}
+
+DrumInsertProcessor::DrumInsertProcessor()
+    : AudioProcessor (makeBuses()),
+      rack (*scanManager, retirement),
+      parameters (*this, nullptr, "PARAMS", makeParameters())
+{
+    rack.bindParameters (parameters);
+    windowManager = std::make_unique<PluginWindowManager> (rack);
+
+    rack.onLatencyChanged = [this] (int samples) { setLatencySamples (samples); };
+    rack.onInstanceAboutToBeRemoved = [this] (int slot, juce::AudioPluginInstance*)
+    {
+        windowManager->closeWindow (slot);
+    };
+
+    livePattern.publish (std::make_unique<Pattern> (patternCopy), retirement);
+
+    for (auto& m : slotMidi)
+        m.ensureSize (midiBytesPerSlot);
+}
+
+DrumInsertProcessor::~DrumInsertProcessor()
+{
+    *alive = false;
+    windowManager->closeAll();
+    rack.onLatencyChanged = nullptr;
+    rack.onInstanceAboutToBeRemoved = nullptr; // windowManager is destroyed before the rack
+    // The host has stopped calling processBlock: everything retired can go now.
+    retirement.collectAllUnsafe();
+}
+
+//==============================================================================
+bool DrumInsertProcessor::isBusesLayoutSupported (const BusesLayout& layout) const
+{
+    if (! layout.inputBuses.isEmpty())
+        for (const auto& in : layout.inputBuses)
+            if (! in.isDisabled())
+                return false;
+
+    if (layout.getMainOutputChannelSet() != juce::AudioChannelSet::stereo())
+        return false;
+
+    for (int i = 1; i < layout.outputBuses.size(); ++i)
+    {
+        const auto& set = layout.outputBuses.getReference (i);
+        if (! set.isDisabled() && set != juce::AudioChannelSet::stereo())
+            return false;
+    }
+
+    return true;
+}
+
+void DrumInsertProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
+{
+    currentSampleRate = sampleRate;
+    maxChunk = juce::jmax (16, samplesPerBlock);
+
+    rack.prepare (sampleRate, maxChunk, isNonRealtime());
+    setLatencySamples (rack.getTotalLatencySamples());
+
+    for (auto& m : slotMidi)
+    {
+        m.clear();
+        m.ensureSize (midiBytesPerSlot);
+    }
+
+    scheduler.resetPosition();
+    lastInstance.fill (nullptr);
+    wasEnabled.fill (false);
+}
+
+void DrumInsertProcessor::releaseResources()
+{
+    rack.release();
+}
+
+void DrumInsertProcessor::setNonRealtime (bool isNonRealtime) noexcept
+{
+    AudioProcessor::setNonRealtime (isNonRealtime);
+    rack.setNonRealtime (isNonRealtime);
+}
+
+//==============================================================================
+void DrumInsertProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiIn)
+{
+    juce::ScopedNoDenormals noDenormals;
+    const RealtimeRetirement::ScopedAudioBlock audioBlock (retirement);
+
+    const auto totalSamples = buffer.getNumSamples();
+    buffer.clear();
+
+    juce::AudioPlayHead::PositionInfo position;
+    if (auto* ph = getPlayHead())
+        if (auto p = ph->getPosition())
+            position = *p;
+
+    // Hosted VST3 instruments require a valid sample position; not every DAW supplies one.
+    if (! position.getTimeInSamples().hasValue())
+        position.setTimeInSamples (fallbackSamplePosition);
+    fallbackSamplePosition += totalSamples;
+
+    const auto bpm = position.getBpm().orFallback (120.0);
+    const auto ppqOpt = position.getPpqPosition();
+    const bool playing = position.getIsPlaying() && ppqOpt.hasValue() && bpm > 0.0;
+    const auto ppqAtStart = ppqOpt.orFallback (0.0);
+    const auto ppqPerSample = bpm / (60.0 * currentSampleRate);
+
+    transportPlaying.store (playing, std::memory_order_relaxed);
+    transportPpq.store (ppqAtStart, std::memory_order_relaxed);
+
+    const auto* pattern = livePattern.getForAudio();
+    const auto mainBusIndex = 0;
+    const auto mainChannels = getBus (false, mainBusIndex) != nullptr ? getBus (false, mainBusIndex)->getNumberOfChannels() : 0;
+
+    std::array<MidiScheduler::SlotRouting, (size_t) numSlots> routing {};
+    std::array<InstrumentRack::SlotRender, (size_t) numSlots> modes {};
+
+    for (int start = 0; start < totalSamples; start += maxChunk)
+    {
+        const auto n = juce::jmin (maxChunk, totalSamples - start);
+
+        for (auto& m : slotMidi)
+            m.clear();
+
+        // 1. Per-slot state: instrument swaps, bypass transitions, routing.
+        for (int i = 0; i < numSlots; ++i)
+        {
+            auto* inst = rack.getInstanceForAudio (i);
+            const bool enabled = inst != nullptr && rack.isEnabledForAudio (i);
+            const auto& slot = rack.getSlot (i);
+            const auto channel = slot.midiChannel.load (std::memory_order_relaxed);
+
+            if (inst != lastInstance[(size_t) i])
+            {
+                // Notes that were sounding on the previous instrument died with it: forget them.
+                scheduler.flushSlot (i, slotMidi[(size_t) i], 0);
+                slotMidi[(size_t) i].clear();
+                lastInstance[(size_t) i] = inst;
+            }
+
+            auto mode = InstrumentRack::SlotRender::skip;
+
+            if (enabled)
+            {
+                mode = InstrumentRack::SlotRender::render;
+            }
+            else if (wasEnabled[(size_t) i] && inst != nullptr)
+            {
+                // Just bypassed: deliver note-offs and All Notes Off, then go silent.
+                scheduler.flushSlot (i, slotMidi[(size_t) i], 0);
+                slotMidi[(size_t) i].addEvent (juce::MidiMessage::allNotesOff (channel), 0);
+                mode = InstrumentRack::SlotRender::flushOnly;
+            }
+
+            wasEnabled[(size_t) i] = enabled;
+            modes[(size_t) i] = mode;
+
+            const auto inputMode = (MidiInputMode) slot.inputMode.load (std::memory_order_relaxed);
+            routing[(size_t) i] = { channel, enabled && inputMode != MidiInputMode::dawOnly };
+        }
+
+        // 2. DAW MIDI input, re-channelled for each slot that listens to it.
+        for (const auto meta : midiIn)
+        {
+            if (meta.samplePosition < start || meta.samplePosition >= start + n)
+                continue;
+
+            const auto* data = meta.data;
+            const auto size = meta.numBytes;
+            const bool isChannelMessage = size > 0 && size <= 3 && data[0] >= 0x80 && data[0] < 0xf0;
+            const int inChannel = isChannelMessage ? (data[0] & 0x0f) + 1 : 0;
+
+            for (int i = 0; i < numSlots; ++i)
+            {
+                if (modes[(size_t) i] != InstrumentRack::SlotRender::render)
+                    continue;
+
+                const auto& slot = rack.getSlot (i);
+                if ((MidiInputMode) slot.inputMode.load (std::memory_order_relaxed) == MidiInputMode::generatorOnly)
+                    continue;
+
+                const auto filter = slot.dawInputChannel.load (std::memory_order_relaxed);
+                if (filter != 0 && inChannel != 0 && inChannel != filter)
+                    continue;
+
+                if (isChannelMessage)
+                {
+                    juce::uint8 bytes[3] = { data[0], size > 1 ? data[1] : (juce::uint8) 0, size > 2 ? data[2] : (juce::uint8) 0 };
+                    bytes[0] = (juce::uint8) ((bytes[0] & 0xf0) | ((routing[(size_t) i].channel - 1) & 0x0f));
+                    slotMidi[(size_t) i].addEvent (bytes, size, meta.samplePosition - start);
+                }
+                else
+                {
+                    slotMidi[(size_t) i].addEvent (data, size, meta.samplePosition - start);
+                }
+            }
+        }
+
+        // 3. Generated drum performance.
+        MidiScheduler::BlockContext ctx;
+        ctx.isPlaying = playing;
+        ctx.ppqStart = ppqAtStart + start * ppqPerSample;
+        ctx.bpm = bpm;
+        ctx.sampleRate = currentSampleRate;
+        ctx.numSamples = n;
+        scheduler.process (ctx, pattern, routing.data(), slotMidi.data(), numSlots);
+
+        // 4. Run the instruments and collect their audio.
+        auto chunkPosition = position;
+        if (ppqOpt.hasValue())
+            chunkPosition.setPpqPosition (ctx.ppqStart);
+        if (auto t = position.getTimeInSamples())
+            chunkPosition.setTimeInSamples (*t + start);
+        if (auto t = position.getTimeInSeconds())
+            chunkPosition.setTimeInSeconds (*t + start / currentSampleRate);
+
+        mainView.setDataToReferTo (buffer.getArrayOfWritePointers(), mainChannels, start, n);
+
+        for (int i = 0; i < numSlots; ++i)
+        {
+            auxPointers[(size_t) i] = nullptr;
+            const auto* bus = getBus (false, i + 1);
+
+            if (bus != nullptr && bus->isEnabled() && bus->getNumberOfChannels() > 0)
+            {
+                const auto offset = getChannelIndexInProcessBlockBuffer (false, i + 1, 0);
+                auxViews[(size_t) i].setDataToReferTo (buffer.getArrayOfWritePointers() + offset,
+                                                       bus->getNumberOfChannels(), start, n);
+                auxPointers[(size_t) i] = &auxViews[(size_t) i];
+            }
+        }
+
+        rack.process (modes.data(), slotMidi.data(), mainView, auxPointers.data(), chunkPosition, n);
+
+        for (int i = 0; i < numSlots; ++i)
+            if (! slotMidi[(size_t) i].isEmpty())
+                midiActivity[(size_t) i].fetch_add (slotMidi[(size_t) i].getNumEvents(), std::memory_order_relaxed);
+    }
+
+    midiIn.clear();
+}
+
+//==============================================================================
+void DrumInsertProcessor::setPattern (const Pattern& p)
+{
+    const juce::ScopedLock sl (patternLock);
+    patternCopy = p;
+    livePattern.publish (std::make_unique<Pattern> (p), retirement);
+}
+
+Pattern DrumInsertProcessor::getPattern() const
+{
+    const juce::ScopedLock sl (patternLock);
+    return patternCopy;
+}
+
+juce::String DrumInsertProcessor::importMidiLoop (const juce::File& file, int targetSlot)
+{
+    juce::FileInputStream in (file);
+
+    if (! in.openedOk())
+        return "Could not open " + file.getFullPathName();
+
+    auto result = importMidiFile (in, targetSlot);
+
+    if (! result.pattern.has_value())
+        return result.error;
+
+    setPattern (*result.pattern);
+    return {};
+}
+
+//==============================================================================
+void DrumInsertProcessor::getStateInformation (juce::MemoryBlock& dest)
+{
+    juce::ValueTree root (idRoot);
+    root.setProperty (idVersion, stateVersion, nullptr);
+    root.appendChild (parameters.copyState(), nullptr);
+    root.appendChild (rack.saveState(), nullptr);
+    root.appendChild (getPattern().toValueTree(), nullptr);
+
+    if (auto xml = root.createXml())
+        copyXmlToBinary (*xml, dest);
+}
+
+void DrumInsertProcessor::setStateInformation (const void* data, int sizeInBytes)
+{
+    auto xml = getXmlFromBinary (data, sizeInBytes);
+
+    if (xml == nullptr)
+        return;
+
+    auto root = juce::ValueTree::fromXml (*xml);
+
+    if (! root.hasType (idRoot))
+        return;
+
+    if (auto params = root.getChildWithName (parameters.state.getType()); params.isValid())
+        parameters.replaceState (params);
+
+    setPattern (Pattern::fromValueTree (root.getChildWithName ("PATTERN")));
+
+    auto rackState = root.getChildWithName ("RACK").createCopy();
+
+    if (juce::MessageManager::getInstance()->isThisTheMessageThread())
+    {
+        rack.restoreState (rackState);
+    }
+    else
+    {
+        std::weak_ptr<bool> weakAlive = alive;
+        juce::MessageManager::callAsync ([this, weakAlive, rackState]
+        {
+            if (! weakAlive.expired())
+                rack.restoreState (rackState);
+        });
+    }
+}
+
+juce::AudioProcessorEditor* DrumInsertProcessor::createEditor()
+{
+    return new DrumInsertEditor (*this);
+}
+
+} // namespace di
+
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
+{
+    return new di::DrumInsertProcessor();
+}
