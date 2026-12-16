@@ -353,6 +353,14 @@ juce::AudioPluginInstance* InstrumentRack::getPluginInstance (int slot) const
     return inst != nullptr ? inst->plugin.get() : nullptr;
 }
 
+std::optional<juce::PluginDescription> InstrumentRack::getDescription (int slot) const
+{
+    const juce::ScopedLock sl (structureLock);
+    if (const auto* inst = slots[(size_t) slot].instance.get())
+        return inst->description;
+    return std::nullopt;
+}
+
 void InstrumentRack::setMidiChannel (int slot, int channel)      { slots[(size_t) slot].midiChannel = juce::jlimit (1, 16, channel); sendChangeMessage(); }
 void InstrumentRack::setInputMode (int slot, MidiInputMode m)    { slots[(size_t) slot].inputMode = (int) m; sendChangeMessage(); }
 void InstrumentRack::setDawInputChannel (int slot, int channel)  { slots[(size_t) slot].dawInputChannel = juce::jlimit (0, 16, channel); sendChangeMessage(); }

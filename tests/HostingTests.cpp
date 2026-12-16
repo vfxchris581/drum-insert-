@@ -222,6 +222,197 @@ public:
         missingPluginIsPreserved();
         presetsAreExposed();
         loadUnloadWhileAudioRuns();
+        instrumentIsRecognisedOnLoad();
+        editorNotesPlayThroughRecognisedMap();
+        editsWhileAudioRuns();
+        oldSessionsStillOpen();
+    }
+
+    //==============================================================================
+    static int laneNote (const DrumMap& map, DrumRole role)
+    {
+        for (const auto& l : map.getLanes())
+            if (l.role == role)
+                return l.note;
+        return -1;
+    }
+
+    void instrumentIsRecognisedOnLoad()
+    {
+        beginTest ("Loading an instrument re-maps the editor lanes to the notes it reports");
+
+        juce::TemporaryFile tempDir;
+        tempDir.getFile().createDirectory();
+        Session s (48000.0, 256, false);
+        s.proc->setRecognizer (std::make_unique<InstrumentRecognizer> (tempDir.getFile()));
+        auto& model = s.proc->getEditorModel();
+
+        juce::String error = "pending";
+        s.proc->loadInstrument (0, description, [&error] (const juce::String& e) { error = e; });
+        expect (waitUntil ([&] { return error != "pending"; }) && error.isEmpty());
+
+        const auto info = s.proc->getSlotMapInfo (0);
+        expect (info.verified);
+        expect (info.source.contains ("reported by the instrument"), info.source);
+        expectEquals (laneNote (model.getMap(), DrumRole::kick), 24);
+        expectEquals (laneNote (model.getMap(), DrumRole::snare), 26);
+        expectEquals (laneNote (model.getMap(), DrumRole::snareRimshot), 27);
+        expectEquals (laneNote (model.getMap(), DrumRole::hihatClosed), 60);
+        expectEquals (laneNote (model.getMap(), DrumRole::hihatOpen), 61);
+        expectEquals (laneNote (model.getMap(), DrumRole::hihatPedal), 62);
+        expectEquals (laneNote (model.getMap(), DrumRole::tom1), 70);
+        expectEquals (laneNote (model.getMap(), DrumRole::floorTom1), 72);
+        expectEquals (laneNote (model.getMap(), DrumRole::crash2), 81);
+        expectEquals (laneNote (model.getMap(), DrumRole::ride), 84);
+        expectEquals (laneNote (model.getMap(), DrumRole::rideBell), 85);
+        expect (info.unmatchedLanes.contains ("Splash"), "kit pieces the instrument lacks are reported");
+        expectEquals (laneNote (model.getMap(), DrumRole::splash), 55, "...and keep their note");
+        expect (model.canUndo(), "the automatic re-map can be undone");
+
+        beginTest ("A map the user saved for an instrument wins over its reported names");
+        {
+            model.perform ("Change kick", [] (DrumDocument&, DrumMap& m)
+            {
+                for (auto l : m.getLanes()) if (l.role == DrumRole::kick) { l.note = 25; m.updateLane (l); }
+            });
+            expect (s.proc->saveInstrumentMap (0).isEmpty());
+            model.perform ("Reset kick", [] (DrumDocument&, DrumMap& m)
+            {
+                for (auto l : m.getLanes()) if (l.role == DrumRole::kick) { l.note = 36; m.updateLane (l); }
+            });
+
+            error = "pending";
+            s.proc->loadInstrument (0, description, [&error] (const juce::String& e) { error = e; });
+            expect (waitUntil ([&] { return error != "pending"; }) && error.isEmpty());
+            expectEquals (laneNote (model.getMap(), DrumRole::kick), 25);
+            expect (s.proc->getSlotMapInfo (0).source.contains ("saved"), s.proc->getSlotMapInfo (0).source);
+
+            s.proc->reapplyInstrumentMap (0, true);   // "re-read from instrument"
+            expectEquals (laneNote (model.getMap(), DrumRole::kick), 24);
+        }
+
+        beginTest ("Adding a lane for every sound the instrument lists");
+        {
+            const auto before = model.getMap().getNumLanes();
+            const auto added = s.proc->addLanesForInstrument (0);
+            expectEquals (added, 1, "only 'Snare Flam' (28) has no lane yet");
+            expectEquals (model.getMap().getNumLanes(), before + 1);
+            expect (model.getMap().findLaneFor (0, 28) != nullptr);
+        }
+
+        tempDir.getFile().deleteRecursively();
+    }
+
+    void editorNotesPlayThroughRecognisedMap()
+    {
+        beginTest ("Notes drawn in the editor play the right sound on the hosted instrument");
+
+        juce::TemporaryFile tempDir;
+        tempDir.getFile().createDirectory();
+        Session s (48000.0, 128, false);
+        s.proc->setRecognizer (std::make_unique<InstrumentRecognizer> (tempDir.getFile()));
+        auto& model = s.proc->getEditorModel();
+
+        juce::String error = "pending";
+        s.proc->loadInstrument (0, description, [&error] (const juce::String& e) { error = e; });
+        expect (waitUntil ([&] { return error != "pending"; }) && error.isEmpty());
+
+        int kickLane = 0, snareLane = 0;
+        for (const auto& l : model.getMap().getLanes())
+        {
+            if (l.role == DrumRole::kick) kickLane = l.uid;
+            if (l.role == DrumRole::snare) snareLane = l.uid;
+        }
+
+        model.perform ("Draw", [&] (DrumDocument& d, DrumMap&)
+        {
+            d.add ({ 0, kickLane, 0.0, 0.5, 127 });
+            d.add ({ 0, snareLane, 1.0, 0.5, 100 });
+        });
+
+        s.render (36000);
+        expectWithinAbsoluteError (s.at (0, 10), 24 / 128.0f, 1.0e-5f, "kick -> instrument's note 24");
+        expectWithinAbsoluteError (s.at (0, 24000 + 10), 26 / 128.0f, 1.0e-5f, "snare -> instrument's note 26");
+
+        // Live edit during playback: change the snare's velocity, then hear it next loop.
+        model.perform ("Velocity", [&] (DrumDocument& d, DrumMap&)
+        {
+            NoteIds ids;
+            for (const auto& n : d.getNotes()) if (n.lane == snareLane) ids.insert (n.id);
+            edit::setVelocity (d, ids, 50);
+        });
+        // The loop is 4 bars = 16 beats = 384000 samples at 120 bpm / 48 kHz.
+        const auto loop2Snare = (juce::int64) (16 * 24000 + 24000 + 10);
+        s.render (loop2Snare + 100 - s.samplePos);
+        expectWithinAbsoluteError (s.at (1, loop2Snare), 50 / 127.0f, 1.0e-5f, "edited velocity heard on the next loop");
+        tempDir.getFile().deleteRecursively();
+    }
+
+    void editsWhileAudioRuns()
+    {
+        beginTest ("Heavy editing, undo and redo while the audio thread runs");
+        Session s (48000.0, 64, false);
+        expect (s.load (0, description));
+        auto& model = s.proc->getEditorModel();
+        std::atomic<bool> stop { false };
+
+        std::thread audio ([&]
+        {
+            juce::AudioBuffer<float> buffer (s.proc->getTotalNumOutputChannels(), 64);
+            juce::MidiBuffer midi;
+            juce::int64 pos = 0;
+            while (! stop)
+            {
+                s.playHead.info.setIsPlaying (true);
+                s.playHead.info.setBpm (240.0);
+                s.playHead.info.setTimeInSamples (pos);
+                s.playHead.info.setPpqPosition (pos * 240.0 / (60.0 * 48000.0));
+                midi.clear();
+                s.proc->processBlock (buffer, midi);
+                pos += 64;
+            }
+        });
+
+        juce::Random rng (99);
+        for (int i = 0; i < 400; ++i)
+        {
+            const auto lanes = model.getMap().getLanes();
+            const auto lane = lanes[(size_t) rng.nextInt ((int) lanes.size())].uid;
+
+            switch (rng.nextInt (6))
+            {
+                case 0: model.perform ("add", [&] (DrumDocument& d, DrumMap&) { d.add ({ 0, lane, rng.nextInt (64) * 0.25, 0.25, 1 + rng.nextInt (127) }); }); break;
+                case 1: model.selectAll(); model.deleteSelection(); break;
+                case 2: model.undo(); break;
+                case 3: model.redo(); break;
+                case 4: model.perform ("q", [&] (DrumDocument& d, DrumMap&) { edit::quantize (d, edit::allNotes (d), 0.5, 1.0, 0.3); }); break;
+                case 5: model.perform ("len", [&] (DrumDocument& d, DrumMap&) { edit::setLoopLength (d, 4.0 * (1 + rng.nextInt (4)), true); }); break;
+            }
+
+            s.proc->getRack().collectGarbage();
+        }
+
+        stop = true;
+        audio.join();
+        expect (true);
+    }
+
+    void oldSessionsStillOpen()
+    {
+        beginTest ("Sessions saved before the editor existed open with their loop intact");
+        Pattern p (4.0);
+        p.setNotes ({ { 0.0, 0.25, 0, 36, 100 }, { 1.0, 0.25, 0, 38, 90 } });
+
+        juce::ValueTree root ("DRUMINSERT");
+        root.setProperty ("version", 1, nullptr);
+        root.appendChild (p.toValueTree(), nullptr);
+        juce::MemoryBlock block;
+        juce::AudioProcessor::copyXmlToBinary (*root.createXml(), block);
+
+        Session s (48000.0, 256, false);
+        s.proc->setStateInformation (block.getData(), (int) block.getSize());
+        expect (s.proc->getPattern().getNotes() == p.getNotes());
+        expectEquals ((int) s.proc->getEditorModel().getDocument().getNotes().size(), 2);
     }
 
     //==============================================================================
@@ -436,7 +627,7 @@ public:
             rack.setOutputRoute (3, OutputRoute::mainAndAux);
             auto* vol = s.proc->getParameters().getParameter (InstrumentRack::paramId (3, "volume"));
             vol->setValueNotifyingHost (vol->convertTo0to1 (-12.0f));
-            s.proc->setPattern (p);
+            s.proc->getEditorModel().importPattern (p, "Pattern");
             s.render (4096);
             s.proc->getStateInformation (savedSession);
         }

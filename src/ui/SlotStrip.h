@@ -23,13 +23,14 @@ public:
 
 private:
     void showLoadMenu();
+    void showMapMenu();
     void rebuildPresetBox (juce::AudioPluginInstance*);
 
     DrumInsertProcessor& processor;
     const int slot;
 
     juce::Label numberLabel;
-    juce::TextButton pluginButton, editButton, unloadButton;
+    juce::TextButton pluginButton, editButton, unloadButton, mapButton { "Map" };
     juce::ToggleButton enabledButton { "On" };
     juce::Slider volume, pan;
     juce::ComboBox midiChannelBox, inputModeBox, dawChannelBox, outputBox, presetBox;

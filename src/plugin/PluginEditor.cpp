@@ -11,7 +11,7 @@ namespace
 }
 
 DrumInsertEditor::DrumInsertEditor (DrumInsertProcessor& p)
-    : AudioProcessorEditor (p), processor (p)
+    : AudioProcessorEditor (p), processor (p), editorPanel (p)
 {
     setLookAndFeel (&lookAndFeel);
 
@@ -39,6 +39,15 @@ DrumInsertEditor::DrumInsertEditor (DrumInsertProcessor& p)
     for (int i = 0; i < DrumInsertProcessor::numSlots; ++i)
         rackContent.addAndMakeVisible (strips.add (new SlotStrip (processor, i)));
 
+    for (auto* tab : { &rackTab, &editorTab })
+    {
+        tab->setRadioGroupId (2001);
+        addAndMakeVisible (*tab);
+    }
+    rackTab.onClick = [this] { showPage (0); };
+    editorTab.onClick = [this] { showPage (1); };
+    addChildComponent (editorPanel);
+
     rackViewport.setViewedComponent (&rackContent, false);
     rackViewport.setScrollBarsShown (true, false);
     addAndMakeVisible (rackViewport);
@@ -47,7 +56,11 @@ DrumInsertEditor::DrumInsertEditor (DrumInsertProcessor& p)
     importButton.onClick = [this] { chooseMidiLoop(); };
     addAndMakeVisible (importButton);
 
-    clearButton.onClick = [this] { processor.setPattern (Pattern()); refreshPatternInfo(); };
+    clearButton.setButtonText ("Clear Notes");
+    clearButton.onClick = [this]
+    {
+        processor.getEditorModel().perform ("Clear all notes", [] (DrumDocument& d, DrumMap&) { d.clear(); });
+    };
     addAndMakeVisible (clearButton);
 
     for (int i = 0; i < DrumInsertProcessor::numSlots; ++i)
@@ -57,15 +70,18 @@ DrumInsertEditor::DrumInsertEditor (DrumInsertProcessor& p)
 
     patternLabel.setColour (juce::Label::textColourId, colours::textDim);
     addAndMakeVisible (patternLabel);
+    processor.getEditorModel().addChangeListener (this);
+    processor.getMapInfoBroadcaster().addChangeListener (this);
 
     processor.getRack().addChangeListener (this);
     processor.getScanManager().addChangeListener (this);
     processor.getScanManager().getKnownPlugins().addChangeListener (this);
 
     setResizable (true, true);
-    setResizeLimits (1000, 420, 2400, 1600);
-    setSize (1120, headerH + footerH + 4 * (SlotStrip::preferredHeight + stripGap) + 2 * margin);
+    setResizeLimits (1100, 520, 2600, 1800);
+    setSize (1240, 760);
 
+    showPage (0);
     refreshPatternInfo();
     changeListenerCallback (nullptr);
     startTimerHz (20);
@@ -76,11 +92,26 @@ DrumInsertEditor::~DrumInsertEditor()
     processor.getRack().removeChangeListener (this);
     processor.getScanManager().removeChangeListener (this);
     processor.getScanManager().getKnownPlugins().removeChangeListener (this);
+    processor.getEditorModel().removeChangeListener (this);
+    processor.getMapInfoBroadcaster().removeChangeListener (this);
     setLookAndFeel (nullptr);
+}
+
+void DrumInsertEditor::showPage (int page)
+{
+    currentPage = page;
+    rackTab.setToggleState (page == 0, juce::dontSendNotification);
+    editorTab.setToggleState (page == 1, juce::dontSendNotification);
+    rackViewport.setVisible (page == 0);
+    editorPanel.setVisible (page == 1);
+    if (page == 1 && editorPanel.getGrid().isShowing())
+        editorPanel.getGrid().grabKeyboardFocus();
 }
 
 void DrumInsertEditor::changeListenerCallback (juce::ChangeBroadcaster*)
 {
+    refreshPatternInfo();
+
     for (auto* s : strips)
         s->refresh();
 
@@ -127,10 +158,11 @@ void DrumInsertEditor::timerCallback()
 void DrumInsertEditor::refreshPatternInfo()
 {
     const auto pattern = processor.getPattern();
+    const auto& doc = processor.getEditorModel().getDocument();
 
     if (pattern.getNotes().empty())
     {
-        patternLabel.setText ("No loop loaded. DAW MIDI still reaches every slot set to 'DAW MIDI' or 'Gen + DAW'.",
+        patternLabel.setText ("No notes yet: draw them in the Drum Editor or load a MIDI loop. DAW MIDI still reaches slots set to 'DAW MIDI' or 'Gen + DAW'.",
                               juce::dontSendNotification);
         return;
     }
@@ -144,7 +176,8 @@ void DrumInsertEditor::refreshPatternInfo()
         slotNames.add (juce::String (s));
 
     patternLabel.setText ("Loop: " + juce::String ((int) pattern.getNotes().size()) + " notes, "
-                              + juce::String (pattern.getLengthPpq(), 2) + " beats -> slot " + slotNames.joinIntoString (", "),
+                              + juce::String (doc.getNumBars()) + " bars of " + juce::String (doc.getNumerator()) + "/"
+                              + juce::String (doc.getDenominator()) + " -> slot " + slotNames.joinIntoString (", "),
                           juce::dontSendNotification);
 }
 
@@ -184,7 +217,11 @@ void DrumInsertEditor::resized()
     auto r = getLocalBounds();
 
     auto header = r.removeFromTop (headerH).reduced (margin, 10);
-    titleLabel.setBounds (header.removeFromLeft (180));
+    titleLabel.setBounds (header.removeFromLeft (170));
+    rackTab.setBounds (header.removeFromLeft (110));
+    header.removeFromLeft (4);
+    editorTab.setBounds (header.removeFromLeft (110));
+    header.removeFromLeft (18);
     scanButton.setBounds (header.removeFromLeft (120));
     header.removeFromLeft (10);
     transportLabel.setBounds (header.removeFromRight (220));
@@ -205,6 +242,7 @@ void DrumInsertEditor::resized()
     footer.removeFromLeft (10);
     patternLabel.setBounds (footer);
 
+    editorPanel.setBounds (r);
     rackViewport.setBounds (r.reduced (margin, margin));
     const auto width = rackViewport.getMaximumVisibleWidth();
     const auto stripH = SlotStrip::preferredHeight;

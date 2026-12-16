@@ -22,12 +22,19 @@ set(DRUM_INSERT_CORE_SOURCES
     src/core/Pattern.cpp
     src/core/MidiScheduler.cpp
     src/core/MidiFileImport.cpp
+    src/core/DrumMap.cpp
+    src/core/DrumDocument.cpp
+    src/core/InstrumentMap.cpp
+    src/editor/EditorModel.cpp
+    src/host/InstrumentRecognizer.cpp
     src/host/PluginScanManager.cpp
     src/host/InstrumentSlot.cpp
     src/host/InstrumentRack.cpp
     src/plugin/PluginProcessor.cpp
     src/plugin/PluginEditor.cpp
     src/ui/SlotStrip.cpp
+    src/ui/DrumGridComponent.cpp
+    src/ui/DrumEditorPanel.cpp
     src/ui/PluginWindowManager.cpp
     src/ui/LookAndFeel.cpp)
 

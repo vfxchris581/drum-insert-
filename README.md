@@ -24,8 +24,8 @@ a phase is only "done" when it has working code **and** automated tests.
 | 1 | Research, framework selection | ✅ Done. See [`docs/RESEARCH.md`](docs/RESEARCH.md) |
 | 2 | Multi-instrument hosting engine | ✅ Done and tested with a real VST3 instrument (see below) |
 | 3 | Real-time MIDI routing + audio return | ✅ Done and tested |
-| 4 | MIDI drum editor (piano roll, drum grid, velocity…) | ⏳ Next |
-| 5 | Metal drum generator | ⏳ |
+| 4 | MIDI drum editor (drum grid / step sequencer, piano roll, velocity, drum maps) + automatic instrument note maps | ✅ Done and tested |
+| 5 | Metal drum generator | ⏳ Next |
 | 6 | Humanisation, live MIDI modification controls (knob panel) | ⏳ |
 | 7 | Presets, MIDI export/drag-and-drop, drum maps, multi-out mapping | ⏳ (project save/restore of the rack is already done) |
 | 8 | Performance work + DAW compatibility matrix | ⏳ |
@@ -43,8 +43,24 @@ a phase is only "done" when it has working code **and** automated tests.
   changes, looping, and live pattern swaps while playing. Every note-on gets its note-off
   (on stop, locate, loop wrap, bypass, pattern change or instrument swap), so notes can't get stuck.
 - **DAW MIDI pass-through**: play SSD from a MIDI clip on the DAW track through Drum Insert.
-- **MIDI loop**: load a `.mid` file and it plays in sync with the DAW through the chosen slot.
-  This is a stop-gap until the Phase 4 editor and Phase 5 generator arrive.
+- **Drum editor** (Drum Editor tab): a drum grid that works as a step sequencer (click a cell
+  to add a hit), and a piano roll per slot. Move, copy (Alt-drag), resize, delete, box-select,
+  copy/paste/duplicate, nudge with arrows, and a velocity lane you can draw across. Also
+  quantize with strength and swing, 1/4 to 1/64 grids including triplets, loop length,
+  time signatures (4/4, 7/8, 15/16…), doubling the loop, mute/solo per lane, and full
+  undo/redo. Every edit is heard on the next note while the DAW keeps playing.
+- **Drum map**: each lane is a named kit piece sent to a slot and MIDI note you choose.
+  Lanes can be renamed, re-noted, moved to another slot, reordered, added and deleted.
+  Maps can be exported and imported.
+- **Instrument recognition**: when you load an instrument, Drum Insert identifies it and points
+  that slot's lanes at the notes *that instrument* expects:
+  1. a map you saved for that instrument (slot **Map** button → "Save current lanes…")
+     is applied automatically every time it's loaded again;
+  2. otherwise it reads the per-note sound names the instrument reports to hosts
+     (VST3 pitch names, the same mechanism Cubase uses for "Create Drum Map from Instrument");
+  3. otherwise it falls back to General MIDI and the slot shows a warning so you can check and save.
+  Lanes whose kit piece the instrument doesn't have keep their note and are listed in the Map menu.
+- **MIDI loop import**: load a `.mid` file into the editor, synced to the DAW.
 - **Audio return**: per-slot level/pan, main stereo mix and 8 optional stereo outputs,
   plugin latency reported to the DAW, and slots time-aligned (latency compensation).
 - **Project save/restore**: hosted instruments, their full internal state, routing and the
@@ -74,7 +90,7 @@ at strictness 5, and uploads the zipped VST3 as a build artifact.
 
 ## Tests
 
-`DrumInsertTests` runs 880+ checks, including:
+`DrumInsertTests` runs 1,100+ checks, including:
 
 - the MIDI scheduler at 44.1 / 48 / 88.2 / 96 / 192 kHz and 32 to 1000-sample blocks, tempo
   changes, loops, locates, and a randomised stress run that checks no note is ever stuck or doubled;
@@ -85,7 +101,17 @@ at strictness 5, and uploads the zipped VST3 as a build artifact.
 - volume/pan, bypass mid-note, live pattern edits while playing, DAW MIDI routing and channel
   filters, latency compensation, preset access, and save/reopen at a different sample rate;
 - loading and unloading instruments while the audio thread runs (also run under
-  AddressSanitizer + UBSan during development).
+  AddressSanitizer + UBSan during development);
+- the editor: every edit operation, undo/redo, gestures, and the real grid driven by
+  simulated mouse and keyboard events;
+- instrument recognition through the real VST3 path: the test instrument reports a
+  non-General-MIDI note layout, and the tests check that lanes are re-mapped to it, that notes
+  drawn in the editor play the right sound, and that a saved user map wins.
+
+**Which instruments report their note names is up to each instrument's maker.** It is not
+known yet whether Superior Drummer 3, SSD5, EZdrummer 3, RS Drums or Kontakt do. That is
+part of the real-machine checks in [`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md). For
+instruments that don't, save your map once per instrument and it is applied automatically after that.
 
 ## Licence
 

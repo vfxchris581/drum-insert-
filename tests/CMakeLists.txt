@@ -23,7 +23,9 @@ target_sources(DrumInsertTests PRIVATE
     SchedulerTests.cpp
     PatternTests.cpp
     RetirementTests.cpp
-    HostingTests.cpp)
+    HostingTests.cpp
+    EditorTests.cpp
+    UiTests.cpp)
 target_include_directories(DrumInsertTests PRIVATE "${PROJECT_SOURCE_DIR}/src")
 target_compile_definitions(DrumInsertTests PRIVATE
     ${DRUM_INSERT_COMPILE_DEFINITIONS}

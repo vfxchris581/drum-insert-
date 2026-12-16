@@ -3,6 +3,7 @@
 #include "PluginProcessor.h"
 #include "../ui/LookAndFeel.h"
 #include "../ui/SlotStrip.h"
+#include "../ui/DrumEditorPanel.h"
 
 namespace di
 {
@@ -23,6 +24,7 @@ private:
     void timerCallback() override;
     void chooseMidiLoop();
     void refreshPatternInfo();
+    void showPage (int page);
 
     DrumInsertProcessor& processor;
     DrumInsertLookAndFeel lookAndFeel;
@@ -33,6 +35,10 @@ private:
     juce::ComboBox loopTargetBox;
     double scanProgress = 0.0;
     juce::ProgressBar scanProgressBar { scanProgress };
+
+    juce::TextButton rackTab { "Instruments" }, editorTab { "Drum Editor" };
+    DrumEditorPanel editorPanel;
+    int currentPage = 0;
 
     juce::Viewport rackViewport;
     juce::Component rackContent;

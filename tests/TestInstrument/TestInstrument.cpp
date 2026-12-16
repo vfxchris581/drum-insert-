@@ -28,6 +28,31 @@ public:
     const juce::String getProgramName (int p) override { return "Kit " + juce::String (p + 1); }
     void changeProgramName (int, const juce::String&) override {}
     bool hasEditor() const override { return false; }
+
+    // A deliberately non-General-MIDI layout, reported to hosts as VST3 pitch names, so tests
+    // can check that Drum Insert reads it and re-maps its lanes.
+    std::optional<juce::String> getNameForMidiNoteNumber (int note, int) override
+    {
+        switch (note)
+        {
+            case 24: return juce::String ("Kick Open");
+            case 26: return juce::String ("Snare Center");
+            case 27: return juce::String ("Snare Rimshot");
+            case 28: return juce::String ("Snare Flam");
+            case 60: return juce::String ("Hi-Hat Closed Tip");
+            case 61: return juce::String ("Hi-Hat Open 1");
+            case 62: return juce::String ("Hi-Hat Pedal");
+            case 70: return juce::String ("Rack Tom 1");
+            case 71: return juce::String ("Rack Tom 2");
+            case 72: return juce::String ("Floor Tom 1");
+            case 80: return juce::String ("Crash 1 Edge");
+            case 81: return juce::String ("Crash 2 Edge");
+            case 82: return juce::String ("China");
+            case 84: return juce::String ("Ride Bow");
+            case 85: return juce::String ("Ride Bell");
+            default: return std::nullopt;
+        }
+    }
     juce::AudioProcessorEditor* createEditor() override { return nullptr; }
 
     bool isBusesLayoutSupported (const BusesLayout& l) const override

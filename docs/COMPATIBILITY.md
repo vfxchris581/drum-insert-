@@ -41,4 +41,9 @@ Legend: ✅ passed the full workflow below · ⚠️ works with a documented lim
     the loop must come back.
 11. Render/bounce the project offline and compare it with the real-time playback.
 
+12. After loading each instrument, open the slot's **Map** menu and note the "Map source".
+    "note names reported by the instrument" means automatic mapping works for it. For
+    "General MIDI", check the lanes against the instrument's own MIDI map, fix them, and use
+    "Save current lanes as the map for this instrument".
+
 Record the DAW version, OS, buffer size, sample rate and any problem in the Notes column.

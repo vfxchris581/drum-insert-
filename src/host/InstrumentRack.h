@@ -60,6 +60,7 @@ public:
     void unloadPlugin (int slot);
     SlotInfo getSlotInfo (int slot) const;
     juce::AudioPluginInstance* getPluginInstance (int slot) const;
+    std::optional<juce::PluginDescription> getDescription (int slot) const;
 
     void setMidiChannel (int slot, int channel);
     void setInputMode (int slot, MidiInputMode);

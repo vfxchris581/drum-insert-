@@ -29,6 +29,10 @@ SlotStrip::SlotStrip (DrumInsertProcessor& p, int slotIndex) : processor (p), sl
     editButton.onClick = [this] { processor.getWindowManager().showWindow (slot); };
     addAndMakeVisible (editButton);
 
+    mapButton.setTooltip ("Note map for this instrument: re-read, save, add lanes");
+    mapButton.onClick = [this] { showMapMenu(); };
+    addAndMakeVisible (mapButton);
+
     unloadButton.setButtonText (juce::String::charToString (0x2715));
     unloadButton.setTooltip ("Remove the instrument from this slot");
     unloadButton.onClick = [this] { processor.getRack().unloadPlugin (slot); };
@@ -157,6 +161,16 @@ void SlotStrip::refresh()
         status = info.formatName + (info.manufacturer.isNotEmpty() ? " - " + info.manufacturer : juce::String());
         if (info.latencySamples > 0)
             status << " - latency " << info.latencySamples << " smp";
+
+        const auto mapInfo = processor.getSlotMapInfo (slot);
+        if (mapInfo.instrumentKey.isNotEmpty())
+        {
+            status << "\nMap: " << mapInfo.source;
+            if (! mapInfo.unmatchedLanes.isEmpty())
+                status << " - " << mapInfo.unmatchedLanes.size() << " lane(s) not found";
+            if (! mapInfo.verified || ! mapInfo.unmatchedLanes.isEmpty())
+                statusColour = colours::warning;
+        }
     }
 
     statusLabel.setText (status, juce::dontSendNotification);
@@ -164,6 +178,7 @@ void SlotStrip::refresh()
     statusLabel.setTooltip (status);
 
     editButton.setEnabled (info.hasInstance);
+    mapButton.setEnabled (info.hasInstance);
     unloadButton.setEnabled (info.hasInstance || info.isMissing || info.isLoading);
 
     midiChannelBox.setSelectedId (s.midiChannel.load(), juce::dontSendNotification);
@@ -236,8 +251,66 @@ void SlotStrip::showLoadMenu()
                             }
 
                             if (juce::isPositiveAndBelow (result - 1, instruments.size()))
-                                proc.getRack().loadPlugin (safe->slot, instruments.getReference (result - 1));
+                                proc.loadInstrument (safe->slot, instruments.getReference (result - 1));
                         });
+}
+
+void SlotStrip::showMapMenu()
+{
+    const auto info = processor.getSlotMapInfo (slot);
+    const auto& instrument = processor.getSlotInstrumentMap (slot);
+
+    juce::PopupMenu m;
+    m.addSectionHeader (info.instrumentName.isNotEmpty() ? info.instrumentName : juce::String ("Instrument"));
+    m.addItem (-1, "Map source: " + info.source, false);
+    m.addItem (-2, juce::String (info.lanesRemapped) + " lane(s) mapped, " + juce::String ((int) instrument.entries.size())
+                       + " sound(s) known", false);
+
+    if (! info.unmatchedLanes.isEmpty())
+    {
+        juce::PopupMenu unmatched;
+        for (const auto& l : info.unmatchedLanes)
+            unmatched.addItem (-3, l, false);
+        m.addSubMenu ("Lanes with no matching sound (kept their note)", unmatched);
+    }
+
+    m.addSeparator();
+    m.addItem (1, "Save current lanes as the map for this instrument");
+    m.addItem (2, "Re-read note names from the instrument (e.g. after changing kit)");
+    m.addItem (3, "Re-apply map (saved map first)");
+    m.addItem (4, "Add a lane for every sound the instrument lists", ! instrument.isEmpty());
+    m.addItem (5, "Forget my saved map for this instrument");
+
+    juce::Component::SafePointer<SlotStrip> safe (this);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (mapButton), [safe, info] (int r)
+    {
+        if (safe == nullptr || r <= 0) return;
+        auto& proc = safe->processor;
+        const auto s = safe->slot;
+
+        switch (r)
+        {
+            case 1:
+            {
+                const auto error = proc.saveInstrumentMap (s);
+                juce::AlertWindow::showMessageBoxAsync (error.isEmpty() ? juce::MessageBoxIconType::InfoIcon
+                                                                        : juce::MessageBoxIconType::WarningIcon,
+                                                        "Instrument map",
+                                                        error.isEmpty() ? "Saved. It will be applied automatically whenever "
+                                                                              + info.instrumentName + " is loaded."
+                                                                        : error);
+                break;
+            }
+            case 2: proc.reapplyInstrumentMap (s, true); break;
+            case 3: proc.reapplyInstrumentMap (s, false); break;
+            case 4: proc.addLanesForInstrument (s); break;
+            case 5:
+                proc.getRecognizer().deleteUserMap (info.instrumentKey);
+                proc.reapplyInstrumentMap (s, true);
+                break;
+            default: break;
+        }
+    });
 }
 
 void SlotStrip::paint (juce::Graphics& g)
@@ -273,6 +346,8 @@ void SlotStrip::resized()
     r.removeFromLeft (gap);
 
     unloadButton.setBounds (r.removeFromRight (unloadW).withSizeKeepingCentre (unloadW, 26));
+    r.removeFromRight (gap);
+    mapButton.setBounds (r.removeFromRight (52).withSizeKeepingCentre (52, 26));
     r.removeFromRight (gap);
 
     auto buttonCol = r.removeFromLeft (editW);

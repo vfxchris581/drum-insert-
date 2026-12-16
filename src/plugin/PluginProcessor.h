@@ -3,8 +3,10 @@
 #include "../core/MidiScheduler.h"
 #include "../core/Pattern.h"
 #include "../core/Retirement.h"
+#include "../editor/EditorModel.h"
 #include "../host/InstrumentRack.h"
 #include "../host/PluginScanManager.h"
+#include "../host/InstrumentRecognizer.h"
 
 namespace di
 {
@@ -48,7 +50,35 @@ public:
     PluginScanManager& getScanManager() noexcept { return *scanManager; }
     juce::AudioProcessorValueTreeState& getParameters() noexcept { return parameters; }
     PluginWindowManager& getWindowManager() noexcept { return *windowManager; }
+    EditorModel& getEditorModel() noexcept { return *editorModel; }
 
+    // --- instruments and their note maps ------------------------------------------------
+    struct SlotMapInfo
+    {
+        juce::String instrumentKey;
+        juce::String instrumentName;
+        juce::String source;                 // where the note map came from
+        bool verified = false;               // false: General MIDI guess, user should check
+        int lanesRemapped = 0;
+        juce::StringArray unmatchedLanes;
+    };
+
+    /** Loads an instrument chosen by the user and points the editor lanes for that slot at
+        the notes the instrument expects (see InstrumentRecognizer). Message thread. */
+    void loadInstrument (int slot, const juce::PluginDescription&, std::function<void (const juce::String&)> onDone = {});
+    /** Re-applies the instrument's map (e.g. after changing kit inside the instrument). */
+    void reapplyInstrumentMap (int slot, bool ignoreSavedMap);
+    /** Saves the current lanes of `slot` as the map for the instrument loaded there. */
+    juce::String saveInstrumentMap (int slot);
+    /** Adds an editor lane for every sound the instrument's map lists that has no lane yet. */
+    int addLanesForInstrument (int slot);
+    SlotMapInfo getSlotMapInfo (int slot) const;
+    const InstrumentMap& getSlotInstrumentMap (int slot) const { return slotInstrumentMaps[(size_t) slot]; }
+    juce::ChangeBroadcaster& getMapInfoBroadcaster() noexcept { return mapInfoBroadcaster; }
+    InstrumentRecognizer& getRecognizer() noexcept { return *recognizer; }
+    void setRecognizer (std::unique_ptr<InstrumentRecognizer> r) { recognizer = std::move (r); }
+
+    /** Publishes a compiled pattern to the audio engine (the editor model does this). */
     void setPattern (const Pattern&);
     Pattern getPattern() const;
     juce::String importMidiLoop (const juce::File&, int targetSlot); // returns error or empty
@@ -73,6 +103,12 @@ private:
     RtPtr<Pattern> livePattern;
     mutable juce::CriticalSection patternLock;   // guards patternCopy (never the audio thread)
     Pattern patternCopy;
+    std::unique_ptr<EditorModel> editorModel;
+    std::unique_ptr<InstrumentRecognizer> recognizer = std::make_unique<InstrumentRecognizer>();
+    std::array<SlotMapInfo, (size_t) numSlots> slotMapInfo;
+    std::array<InstrumentMap, (size_t) numSlots> slotInstrumentMaps;
+    juce::ChangeBroadcaster mapInfoBroadcaster;
+    void applyRecognition (int slot, const InstrumentRecognizer::Result&);
 
     // audio thread state
     MidiScheduler scheduler;

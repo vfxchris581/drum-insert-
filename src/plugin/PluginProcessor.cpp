@@ -42,9 +42,14 @@ DrumInsertProcessor::DrumInsertProcessor()
     rack.onInstanceAboutToBeRemoved = [this] (int slot, juce::AudioPluginInstance*)
     {
         windowManager->closeWindow (slot);
+        slotMapInfo[(size_t) slot] = {};
+        slotInstrumentMaps[(size_t) slot] = {};
+        mapInfoBroadcaster.sendChangeMessage();
     };
 
     livePattern.publish (std::make_unique<Pattern> (patternCopy), retirement);
+    editorModel = std::make_unique<EditorModel> ([this] (const Pattern& p) { setPattern (p); });
+    editorModel->publish();
 
     for (auto& m : slotMidi)
         m.ensureSize (midiBytesPerSlot);
@@ -272,6 +277,117 @@ void DrumInsertProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
 }
 
 //==============================================================================
+void DrumInsertProcessor::loadInstrument (int slot, const juce::PluginDescription& description,
+                                          std::function<void (const juce::String&)> onDone)
+{
+    std::weak_ptr<bool> weakAlive = alive;
+
+    rack.loadPlugin (slot, description, [this, weakAlive, slot, description, onDone] (const juce::String& error)
+    {
+        if (weakAlive.expired())
+            return;
+
+        if (error.isEmpty())
+            if (auto* plugin = rack.getPluginInstance (slot))
+                applyRecognition (slot, recognizer->recognise (*plugin, description));
+
+        if (onDone)
+            onDone (error);
+    });
+}
+
+void DrumInsertProcessor::applyRecognition (int slot, const InstrumentRecognizer::Result& result)
+{
+    RemapReport report;
+    editorModel->perform ("Map lanes to " + result.displayName, [&] (DrumDocument&, DrumMap& map)
+    {
+        report = applyInstrumentMap (map, slot, result.map);
+    });
+
+    auto& info = slotMapInfo[(size_t) slot];
+    info.instrumentKey = result.instrumentKey;
+    info.instrumentName = result.displayName;
+    info.source = result.map.describeSource();
+    info.verified = result.map.source != InstrumentMap::Source::generalMidi;
+    info.lanesRemapped = report.lanesRemapped;
+    info.unmatchedLanes = report.unmatchedLanes;
+    slotInstrumentMaps[(size_t) slot] = result.map;
+    mapInfoBroadcaster.sendChangeMessage();
+}
+
+void DrumInsertProcessor::reapplyInstrumentMap (int slot, bool ignoreSavedMap)
+{
+    auto* plugin = rack.getPluginInstance (slot);
+    auto description = rack.getDescription (slot);
+
+    if (plugin == nullptr || ! description.has_value())
+        return;
+
+    auto result = recognizer->recognise (*plugin, *description);
+
+    if (ignoreSavedMap && result.map.source == InstrumentMap::Source::savedByUser)
+    {
+        auto reported = InstrumentRecognizer::readReportedNames (*plugin, result.displayName);
+        const bool usable = std::any_of (reported.entries.begin(), reported.entries.end(),
+                                         [] (const auto& e) { return e.role != DrumRole::none; });
+        result.map = usable ? reported : InstrumentMap::generalMidi (result.displayName);
+    }
+
+    applyRecognition (slot, result);
+}
+
+juce::String DrumInsertProcessor::saveInstrumentMap (int slot)
+{
+    auto description = rack.getDescription (slot);
+
+    if (! description.has_value())
+        return "Load an instrument into slot " + juce::String (slot + 1) + " first.";
+
+    const auto key = InstrumentRecognizer::keyFor (*description);
+    const auto name = InstrumentRecognizer::displayNameFor (*description);
+    const auto map = InstrumentMap::fromLanes (editorModel->copyMap(), slot, name);
+
+    if (map.isEmpty())
+        return "No editor lanes are sent to slot " + juce::String (slot + 1) + ".";
+
+    if (! recognizer->saveUserMap (key, map))
+        return "Could not write the map file in " + recognizer->getFolder().getFullPathName();
+
+    auto& info = slotMapInfo[(size_t) slot];
+    info.instrumentKey = key;
+    info.instrumentName = name;
+    info.source = map.describeSource();
+    info.verified = true;
+    info.unmatchedLanes.clear();
+    slotInstrumentMaps[(size_t) slot] = map;
+    mapInfoBroadcaster.sendChangeMessage();
+    return {};
+}
+
+int DrumInsertProcessor::addLanesForInstrument (int slot)
+{
+    const auto instrument = slotInstrumentMaps[(size_t) slot];
+    int added = 0;
+
+    editorModel->perform ("Add lanes for instrument", [&] (DrumDocument&, DrumMap& map)
+    {
+        for (const auto& e : instrument.entries)
+            if (map.findLaneFor (slot, e.note) == nullptr)
+            {
+                map.addLane ({ 0, e.name, categoryOf (e.role), e.role, slot, e.note });
+                ++added;
+            }
+    });
+
+    return added;
+}
+
+DrumInsertProcessor::SlotMapInfo DrumInsertProcessor::getSlotMapInfo (int slot) const
+{
+    return slotMapInfo[(size_t) slot];
+}
+
+//==============================================================================
 void DrumInsertProcessor::setPattern (const Pattern& p)
 {
     const juce::ScopedLock sl (patternLock);
@@ -297,7 +413,7 @@ juce::String DrumInsertProcessor::importMidiLoop (const juce::File& file, int ta
     if (! result.pattern.has_value())
         return result.error;
 
-    setPattern (*result.pattern);
+    editorModel->importPattern (*result.pattern, "Import " + file.getFileName());
     return {};
 }
 
@@ -308,7 +424,7 @@ void DrumInsertProcessor::getStateInformation (juce::MemoryBlock& dest)
     root.setProperty (idVersion, stateVersion, nullptr);
     root.appendChild (parameters.copyState(), nullptr);
     root.appendChild (rack.saveState(), nullptr);
-    root.appendChild (getPattern().toValueTree(), nullptr);
+    root.appendChild (editorModel->toValueTree(), nullptr);
 
     if (auto xml = root.createXml())
         copyXmlToBinary (*xml, dest);
@@ -329,7 +445,17 @@ void DrumInsertProcessor::setStateInformation (const void* data, int sizeInBytes
     if (auto params = root.getChildWithName (parameters.state.getType()); params.isValid())
         parameters.replaceState (params);
 
-    setPattern (Pattern::fromValueTree (root.getChildWithName ("PATTERN")));
+    if (auto editorState = root.getChildWithName ("DRUMEDITOR"); editorState.isValid())
+    {
+        editorModel->restoreFromValueTree (editorState);
+    }
+    else
+    {
+        // Sessions saved before the editor existed only stored the compiled pattern.
+        auto map = DrumMap::generalMidiKit();
+        auto doc = DrumDocument::fromPattern (Pattern::fromValueTree (root.getChildWithName ("PATTERN")), map);
+        editorModel->restore (doc, map);
+    }
 
     auto rackState = root.getChildWithName ("RACK").createCopy();
 
