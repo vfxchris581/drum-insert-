@@ -1,4 +1,5 @@
 #include "PluginProcessor.h"
+#include "../core/KitLayouts.h"
 #include "PluginEditor.h"
 #include "../core/MidiFileImport.h"
 #include "../ui/PluginWindowManager.h"
@@ -633,10 +634,46 @@ void DrumInsertProcessor::reapplyInstrumentMap (int slot, bool ignoreSavedMap)
         auto reported = InstrumentRecognizer::readReportedNames (*plugin, result.displayName);
         const bool usable = std::any_of (reported.entries.begin(), reported.entries.end(),
                                          [] (const auto& e) { return e.role != DrumRole::none; });
-        result.map = usable ? reported : InstrumentMap::generalMidi (result.displayName);
+        if (auto* layout = findKitLayoutForPlugin (description->name, description->manufacturerName))
+            result.map = layout->toInstrumentMap (result.displayName);
+        else
+            result.map = usable ? reported : InstrumentMap::generalMidi (result.displayName);
     }
 
     applyRecognition (slot, result);
+}
+
+bool DrumInsertProcessor::applyKitLayout (int slot, const juce::String& layoutId)
+{
+    if (! juce::isPositiveAndBelow (slot, numSlots))
+        return false;
+
+    InstrumentRecognizer::Result result;
+    if (auto description = rack.getDescription (slot))
+    {
+        result.instrumentKey = InstrumentRecognizer::keyFor (*description);
+        result.displayName = InstrumentRecognizer::displayNameFor (*description);
+    }
+    else
+    {
+        result.displayName = "Slot " + juce::String (slot + 1);
+    }
+
+    if (layoutId.isEmpty())
+    {
+        result.map = InstrumentMap::generalMidi (result.displayName);
+    }
+    else if (auto* layout = findKitLayout (layoutId))
+    {
+        result.map = layout->toInstrumentMap (result.displayName);
+    }
+    else
+    {
+        return false;
+    }
+
+    applyRecognition (slot, result);
+    return true;
 }
 
 juce::String DrumInsertProcessor::saveInstrumentMap (int slot)

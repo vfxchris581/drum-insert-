@@ -3,6 +3,9 @@
 // The hosted plugin is the DI Test Instrument VST3 built alongside these tests and loaded
 // through the same code path as any third-party instrument.
 
+#include "core/KitLayouts.h"
+#include <set>
+#include <map>
 #include "plugin/PluginProcessor.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <thread>
@@ -223,6 +226,7 @@ public:
         presetsAreExposed();
         loadUnloadWhileAudioRuns();
         instrumentIsRecognisedOnLoad();
+        testBuiltInKitLayouts();
         editorNotesPlayThroughRecognisedMap();
         editsWhileAudioRuns();
         oldSessionsStillOpen();
@@ -285,6 +289,125 @@ public:
             if (l.role == role)
                 return l.note;
         return -1;
+    }
+
+    void testBuiltInKitLayouts()
+    {
+        beginTest ("SSD5 layout: copied from SSD5's \"SSD5 Original\" map page");
+        {
+            const auto* ssd5 = findKitLayout ("ssd5-original");
+            expect (ssd5 != nullptr);
+            if (ssd5 == nullptr)
+                return;
+
+            std::map<int, juce::String> byNote;
+            std::set<DrumRole> roles;
+            for (const auto& e : ssd5->entries)
+            {
+                expect (byNote.count (e.note) == 0, "note used twice: " + juce::String (e.note));
+                byNote[e.note] = e.name;
+                if (e.role != DrumRole::none)
+                {
+                    expect (roles.count (e.role) == 0, "role used twice: " + toString (e.role));
+                    roles.insert (e.role);
+                }
+            }
+
+            // Spot checks against the screenshots, across the whole range.
+            expectEquals (byNote[36], juce::String ("Kick Center"));
+            expectEquals (byNote[35], juce::String ("Kick Double"));
+            expectEquals (byNote[38], juce::String ("Snare Center"));
+            expectEquals (byNote[40], juce::String ("Snare Rimshot"));
+            expectEquals (byNote[33], juce::String ("Snare Rimshot Edge"));
+            expectEquals (byNote[67], juce::String ("Hi-Hat Tip Closed"));
+            expectEquals (byNote[72], juce::String ("Hi-Hat Pedal"));
+            expectEquals (byNote[73], juce::String ("Hi-Hat Footsplash"));
+            expectEquals (byNote[60], juce::String ("Hi-Hat Shank Closed Tight"));
+            expectEquals (byNote[48], juce::String ("Rack Tom 1 Center"));
+            expectEquals (byNote[41], juce::String ("Floor Tom 2 Center"));
+            expectEquals (byNote[12], juce::String ("Floor Tom 2 Rimclick"));
+            expectEquals (byNote[55], juce::String ("Crash Left Edge"));
+            expectEquals (byNote[57], juce::String ("Crash Right Edge"));
+            expectEquals (byNote[31], juce::String ("China Edge"));
+            expectEquals (byNote[49], juce::String ("Splash Choke"));
+            expectEquals (byNote[53], juce::String ("Ride Bell"));
+            expectEquals (byNote[95], juce::String ("XL Cymbal Tip"));
+            expectEquals (byNote[84], juce::String ("Bell Right"));
+            expectEquals ((int) byNote.size(), 72);
+
+            for (auto r : { DrumRole::kick, DrumRole::snare, DrumRole::snareSideStick, DrumRole::snareRimshot,
+                            DrumRole::hihatClosed, DrumRole::hihatPedal, DrumRole::hihatOpen,
+                            DrumRole::tom1, DrumRole::tom2, DrumRole::tom3, DrumRole::floorTom1, DrumRole::floorTom2,
+                            DrumRole::crash1, DrumRole::crash2, DrumRole::china, DrumRole::splash,
+                            DrumRole::ride, DrumRole::rideBell })
+                expect (roles.count (r) == 1, "SSD5 layout covers " + toString (r));
+
+            expect (findKitLayoutForPlugin ("SSDSampler5", "Steven Slate") == ssd5);
+            expect (findKitLayoutForPlugin ("SSD5", "Steven Slate Audio") == ssd5);
+            expect (findKitLayoutForPlugin ("Steven Slate Drums 5", "Slate Digital") == ssd5);
+            expect (findKitLayoutForPlugin ("Kontakt 8", "Native Instruments") == nullptr);
+            expect (findKitLayoutForPlugin ("Superior Drummer 3", "Toontrack") == nullptr);
+        }
+
+        beginTest ("SSD5 is recognised by name and gets its layout automatically");
+        {
+            juce::TemporaryFile tempDir;
+            tempDir.getFile().createDirectory();
+            Session s (48000.0, 256, false);
+            s.proc->setRecognizer (std::make_unique<InstrumentRecognizer> (tempDir.getFile()));
+            auto& model = s.proc->getEditorModel();
+
+            juce::String error = "pending";
+            s.proc->loadInstrument (1, description, [&error] (const juce::String& e) { error = e; });
+            expect (waitUntil ([&] { return error != "pending"; }) && error.isEmpty(), error);
+            auto* plugin = s.proc->getRack().getPluginInstance (1);
+            expect (plugin != nullptr);
+            if (plugin == nullptr)
+                return;
+
+            // The real SSD5 can't run in CI: ask the recogniser about the loaded instance as if
+            // it were SSD5. (Recognition goes by the plugin's name and maker.)
+            auto asSsd5 = description;
+            asSsd5.name = "SSDSampler5";
+            asSsd5.manufacturerName = "Steven Slate";
+            auto& recognizer = s.proc->getRecognizer();
+            auto result = recognizer.recognise (*plugin, asSsd5);
+            expect (result.map.source == InstrumentMap::Source::builtInLayout);
+            expect (result.map.describeSource().contains ("SSD5 Original"), result.map.describeSource());
+            expectEquals (result.map.noteFor (DrumRole::hihatClosed), 67);
+
+            beginTest ("Choosing the SSD5 layout moves every lane to SSD5's notes");
+            model.perform ("All lanes to slot 2", [] (DrumDocument&, DrumMap& m) { m.setAllLanesSlot (1); });
+            expect (s.proc->applyKitLayout (1, "ssd5-original"));
+            const auto info = s.proc->getSlotMapInfo (1);
+            expect (info.source.contains ("SSD5 Original"), info.source);
+            expect (info.verified);
+            expectEquals (laneNote (model.getMap(), DrumRole::kick), 36);
+            expectEquals (laneNote (model.getMap(), DrumRole::snare), 38);
+            expectEquals (laneNote (model.getMap(), DrumRole::hihatClosed), 67);
+            expectEquals (laneNote (model.getMap(), DrumRole::hihatOpen), 70);
+            expectEquals (laneNote (model.getMap(), DrumRole::hihatPedal), 72);
+            expectEquals (laneNote (model.getMap(), DrumRole::crash1), 55);
+            expectEquals (laneNote (model.getMap(), DrumRole::crash2), 57);
+            expectEquals (laneNote (model.getMap(), DrumRole::china), 31);
+            expectEquals (laneNote (model.getMap(), DrumRole::splash), 50);
+            expectEquals (laneNote (model.getMap(), DrumRole::tom1), 48);
+            expectEquals (laneNote (model.getMap(), DrumRole::floorTom2), 41);
+
+            beginTest ("General MIDI can be chosen back, and unknown layouts are refused");
+            expect (s.proc->applyKitLayout (1, {}));
+            expect (s.proc->getSlotMapInfo (1).source.startsWith ("General MIDI"));
+            expectEquals (laneNote (model.getMap(), DrumRole::hihatOpen), 46);
+            expect (! s.proc->applyKitLayout (1, "no-such-layout"));
+
+            beginTest ("A map saved by the user still wins over the built-in layout");
+            auto mine = findKitLayout ("ssd5-original")->toInstrumentMap ("SSD5");
+            for (auto& e : mine.entries) if (e.role == DrumRole::kick) e.note = 35;
+            expect (recognizer.saveUserMap (InstrumentRecognizer::keyFor (asSsd5), mine));
+            result = recognizer.recognise (*plugin, asSsd5);
+            expect (result.map.source == InstrumentMap::Source::savedByUser);
+            expectEquals (result.map.noteFor (DrumRole::kick), 35);
+        }
     }
 
     void instrumentIsRecognisedOnLoad()

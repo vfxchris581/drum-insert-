@@ -1,4 +1,5 @@
 #include "InstrumentRecognizer.h"
+#include "../core/KitLayouts.h"
 #include "PluginScanManager.h"
 
 namespace di
@@ -84,6 +85,14 @@ InstrumentRecognizer::Result InstrumentRecognizer::recognise (juce::AudioPluginI
         r.map = *saved;
         r.map.source = InstrumentMap::Source::savedByUser;
         r.map.instrumentName = r.displayName;
+        return r;
+    }
+
+    // A layout built into Drum Insert for this exact instrument (copied from its own mapping
+    // page) is more reliable than names some instruments report only partially.
+    if (auto* layout = findKitLayoutForPlugin (description.name, description.manufacturerName))
+    {
+        r.map = layout->toInstrumentMap (r.displayName);
         return r;
     }
 

@@ -56,9 +56,13 @@ a phase is only "done" when it has working code **and** automated tests.
   that slot's lanes at the notes *that instrument* expects:
   1. a map you saved for that instrument (slot **Map** button → "Save current lanes…")
      is applied automatically every time it's loaded again;
-  2. otherwise it reads the per-note sound names the instrument reports to hosts
+  2. otherwise, for instruments with a **built-in layout**, that layout. So far:
+     **Steven Slate Drums 5** ("SSD5 Original" map, all 72 articulations, copied from SSD5's
+     Map page). Any built-in layout can also be picked by hand for any slot under
+     **Map → Use a built-in layout**, which is useful for libraries inside Kontakt;
+  3. otherwise it reads the per-note sound names the instrument reports to hosts
      (VST3 pitch names, the same mechanism Cubase uses for "Create Drum Map from Instrument");
-  3. otherwise it falls back to General MIDI and the slot shows a warning so you can check and save.
+  4. otherwise it falls back to General MIDI and the slot shows a warning so you can check and save.
   Lanes whose kit piece the instrument doesn't have keep their note and are listed in the Map menu.
 - **MIDI loop import**: load a `.mid` file into the editor, synced to the DAW.
 - **Metal groove generator** (Generator tab): Thrash, Death, Technical Death, Progressive,

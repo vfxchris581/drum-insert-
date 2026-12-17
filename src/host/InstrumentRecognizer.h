@@ -9,6 +9,7 @@ namespace di
 /*  Works out which note map a freshly loaded instrument expects, in this order:
 
       1. a map the user saved for this instrument earlier (always wins: it reflects their kit);
+      1b. a layout built into Drum Insert for this instrument (KitLayouts.h), e.g. SSD5;
       2. the per-note names the instrument itself reports to hosts (VST3 IUnitInfo pitch
          names, the mechanism Cubase uses for "Create Drum Map from Instrument");
       3. General MIDI, flagged as unverified so the UI can ask the user to check it.

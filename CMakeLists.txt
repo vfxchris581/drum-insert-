@@ -25,6 +25,7 @@ set(DRUM_INSERT_CORE_SOURCES
     src/core/DrumMap.cpp
     src/core/DrumDocument.cpp
     src/core/InstrumentMap.cpp
+    src/core/KitLayouts.cpp
     src/core/Humanizer.cpp
     src/core/MidiExport.cpp
     src/library/Library.cpp

@@ -8,7 +8,7 @@ namespace di
 /** The notes a particular instrument (with its current kit) expects. */
 struct InstrumentMap
 {
-    enum class Source { none, savedByUser, reportedByPlugin, generalMidi };
+    enum class Source { none, savedByUser, reportedByPlugin, generalMidi, builtInLayout };
 
     struct Entry
     {
@@ -19,6 +19,7 @@ struct InstrumentMap
 
     juce::String instrumentName;
     Source source = Source::none;
+    juce::String layoutName;            // for builtInLayout, e.g. "Steven Slate Drums 5 (SSD5 Original)"
     std::vector<Entry> entries;
 
     bool isEmpty() const noexcept { return entries.empty(); }

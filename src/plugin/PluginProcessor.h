@@ -82,6 +82,9 @@ public:
     void loadInstrument (int slot, const juce::PluginDescription&, std::function<void (const juce::String&)> onDone = {});
     /** Re-applies the instrument's map (e.g. after changing kit inside the instrument). */
     void reapplyInstrumentMap (int slot, bool ignoreSavedMap);
+    /** Points the slot's lanes at a built-in layout (KitLayouts.h), or General MIDI for an
+        empty id. For instruments Drum Insert can't identify, e.g. a library inside Kontakt. */
+    bool applyKitLayout (int slot, const juce::String& layoutId);
     /** Saves the current lanes of `slot` as the map for the instrument loaded there. */
     juce::String saveInstrumentMap (int slot);
     /** Adds an editor lane for every sound the instrument's map lists that has no lane yet. */

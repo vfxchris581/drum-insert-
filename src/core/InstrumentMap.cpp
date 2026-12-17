@@ -22,6 +22,7 @@ juce::String InstrumentMap::describeSource() const
         case Source::savedByUser:      return "your saved map";
         case Source::reportedByPlugin: return "note names reported by the instrument";
         case Source::generalMidi:      return "General MIDI (instrument reports no note names)";
+        case Source::builtInLayout:    return "built-in layout: " + layoutName;
         case Source::none:             break;
     }
     return "none";

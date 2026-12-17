@@ -1,4 +1,5 @@
 #include "SlotStrip.h"
+#include "../core/KitLayouts.h"
 #include "LookAndFeel.h"
 #include "PluginWindowManager.h"
 
@@ -330,6 +331,13 @@ void SlotStrip::showMapMenu()
     m.addItem (4, "Add a lane for every sound the instrument lists", ! instrument.isEmpty());
     m.addItem (5, "Forget my saved map for this instrument");
 
+    juce::PopupMenu layouts;
+    const auto& all = builtInKitLayouts();
+    for (int i = 0; i < (int) all.size(); ++i)
+        layouts.addItem (100 + i, all[(size_t) i].name, true, info.source.endsWith (all[(size_t) i].name));
+    layouts.addItem (199, "General MIDI", true, info.source.startsWith ("General MIDI"));
+    m.addSubMenu ("Use a built-in layout", layouts);
+
     juce::Component::SafePointer<SlotStrip> safe (this);
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (mapButton), [safe, info] (int r)
     {
@@ -353,11 +361,15 @@ void SlotStrip::showMapMenu()
             case 2: proc.reapplyInstrumentMap (s, true); break;
             case 3: proc.reapplyInstrumentMap (s, false); break;
             case 4: proc.addLanesForInstrument (s); break;
+            case 199: proc.applyKitLayout (s, {}); break;
             case 5:
                 proc.getRecognizer().deleteUserMap (info.instrumentKey);
                 proc.reapplyInstrumentMap (s, true);
                 break;
-            default: break;
+            default:
+                if (r >= 100 && r < 100 + (int) builtInKitLayouts().size())
+                    proc.applyKitLayout (s, builtInKitLayouts()[(size_t) (r - 100)].id);
+                break;
         }
     });
 }
