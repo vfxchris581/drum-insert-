@@ -11,7 +11,7 @@ namespace
 }
 
 DrumInsertEditor::DrumInsertEditor (DrumInsertProcessor& p)
-    : AudioProcessorEditor (p), processor (p), editorPanel (p), generatorPanel (p), performancePanel (p)
+    : AudioProcessorEditor (p), processor (p), editorPanel (p), generatorPanel (p), performancePanel (p), libraryPanel (p)
 {
     setLookAndFeel (&lookAndFeel);
 
@@ -39,7 +39,7 @@ DrumInsertEditor::DrumInsertEditor (DrumInsertProcessor& p)
     for (int i = 0; i < DrumInsertProcessor::numSlots; ++i)
         rackContent.addAndMakeVisible (strips.add (new SlotStrip (processor, i)));
 
-    for (auto* tab : { &rackTab, &editorTab, &generatorTab, &performanceTab })
+    for (auto* tab : { &rackTab, &editorTab, &generatorTab, &performanceTab, &libraryTab })
     {
         tab->setRadioGroupId (2001);
         addAndMakeVisible (*tab);
@@ -48,6 +48,9 @@ DrumInsertEditor::DrumInsertEditor (DrumInsertProcessor& p)
     editorTab.onClick = [this] { showPage (1); };
     generatorTab.onClick = [this] { showPage (2); };
     performanceTab.onClick = [this] { showPage (3); };
+    libraryTab.onClick = [this] { showPage (4); };
+    addChildComponent (libraryPanel);
+    libraryPanel.onLoaded = [this] { showPage (1); };
     addChildComponent (editorPanel);
     addChildComponent (generatorPanel);
     addChildComponent (performancePanel);
@@ -109,6 +112,8 @@ void DrumInsertEditor::showPage (int page)
     generatorTab.setToggleState (page == 2, juce::dontSendNotification);
     performanceTab.setToggleState (page == 3, juce::dontSendNotification);
     performancePanel.setVisible (page == 3);
+    libraryTab.setToggleState (page == 4, juce::dontSendNotification);
+    libraryPanel.setVisible (page == 4);
     rackViewport.setVisible (page == 0);
     editorPanel.setVisible (page == 1);
     generatorPanel.setVisible (page == 2);
@@ -209,6 +214,47 @@ void DrumInsertEditor::chooseMidiLoop()
                               });
 }
 
+bool DrumInsertEditor::isInterestedInFileDrag (const juce::StringArray& files)
+{
+    for (const auto& f : files)
+        if (DrumInsertProcessor::canImportFile (juce::File (f)))
+            return true;
+    return false;
+}
+
+void DrumInsertEditor::filesDropped (const juce::StringArray& files, int, int)
+{
+    dropHighlight = false;
+    repaint();
+
+    for (const auto& path : files)
+    {
+        const juce::File f (path);
+        if (! DrumInsertProcessor::canImportFile (f))
+            continue;
+
+        const auto error = processor.importDroppedFile (f);
+        if (error.isNotEmpty())
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Drop " + f.getFileName(), error);
+        else if (! f.hasFileExtension ("dipreset"))
+            showPage (1);
+        libraryPanel.refresh();
+        break;   // one file at a time
+    }
+}
+
+void DrumInsertEditor::paintOverChildren (juce::Graphics& g)
+{
+    if (! dropHighlight)
+        return;
+    g.setColour (colours::accent.withAlpha (0.12f));
+    g.fillRect (getLocalBounds());
+    g.setColour (colours::accent);
+    g.drawRect (getLocalBounds(), 3);
+    g.setFont (juce::FontOptions (22.0f, juce::Font::bold));
+    g.drawText ("Drop to load", getLocalBounds(), juce::Justification::centred);
+}
+
 void DrumInsertEditor::paint (juce::Graphics& g)
 {
     g.fillAll (colours::background);
@@ -225,10 +271,10 @@ void DrumInsertEditor::resized()
     auto r = getLocalBounds();
 
     auto header = r.removeFromTop (headerH).reduced (margin, 10);
-    titleLabel.setBounds (header.removeFromLeft (165));
-    for (auto* tab : { &rackTab, &editorTab, &generatorTab, &performanceTab })
+    titleLabel.setBounds (header.removeFromLeft (150));
+    for (auto* tab : { &rackTab, &editorTab, &generatorTab, &performanceTab, &libraryTab })
     {
-        tab->setBounds (header.removeFromLeft (108));
+        tab->setBounds (header.removeFromLeft (104));
         header.removeFromLeft (4);
     }
     header.removeFromLeft (12);
@@ -255,6 +301,7 @@ void DrumInsertEditor::resized()
     editorPanel.setBounds (r);
     generatorPanel.setBounds (r);
     performancePanel.setBounds (r);
+    libraryPanel.setBounds (r);
     rackViewport.setBounds (r.reduced (margin, margin));
     const auto width = rackViewport.getMaximumVisibleWidth();
     const auto stripH = SlotStrip::preferredHeight;

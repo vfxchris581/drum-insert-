@@ -17,8 +17,10 @@ DrumInsertProcessor::BusesProperties DrumInsertProcessor::makeBuses()
 {
     auto buses = BusesProperties().withOutput ("Main", juce::AudioChannelSet::stereo(), true);
 
-    for (int i = 0; i < numSlots; ++i)
-        buses = buses.withOutput ("Slot " + juce::String (i + 1), juce::AudioChannelSet::stereo(), false);
+    // Aux 1-8 double as each slot's "Own Out"; Aux 9-16 are free for per-output routing.
+    for (int i = 0; i < numAuxOutputs; ++i)
+        buses = buses.withOutput (i < numSlots ? "Slot " + juce::String (i + 1) : "Aux " + juce::String (i + 1),
+                                  juce::AudioChannelSet::stereo(), false);
 
     return buses;
 }
@@ -260,7 +262,7 @@ void DrumInsertProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
 
         mainView.setDataToReferTo (buffer.getArrayOfWritePointers(), mainChannels, start, n);
 
-        for (int i = 0; i < numSlots; ++i)
+        for (int i = 0; i < numAuxOutputs; ++i)
         {
             auxPointers[(size_t) i] = nullptr;
             const auto* bus = getBus (false, i + 1);
@@ -282,6 +284,167 @@ void DrumInsertProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     }
 
     midiIn.clear();
+}
+
+//==============================================================================
+namespace
+{
+    juce::String grooveDetail (const DrumDocument& d, const juce::String& style)
+    {
+        return style + " - " + juce::String (d.getNumBars()) + " bar" + (d.getNumBars() == 1 ? "" : "s") + " of "
+               + juce::String (d.getNumerator()) + "/" + juce::String (d.getDenominator()) + " - "
+               + juce::String ((int) d.getNotes().size()) + " notes";
+    }
+}
+
+juce::Result DrumInsertProcessor::saveGroove (const juce::String& name)
+{
+    const auto doc = editorModel->copyDocument();
+    if (doc.getNotes().empty())
+        return juce::Result::fail ("There are no notes to save.");
+
+    const auto style = metalStyleNames()[(int) generator->currentSettings().style];
+    return library->save (LibraryKind::groove, name, grooveDetail (doc, style), editorModel->toValueTree());
+}
+
+juce::Result DrumInsertProcessor::loadGroove (const juce::File& file, bool keepMyMap)
+{
+    const auto content = library->load (file);
+    if (! content.has_value() || ! content->hasType ("DRUMEDITOR"))
+        return juce::Result::fail ("Not a Drum Insert groove.");
+
+    const auto srcMap = DrumMap::fromValueTree (content->getChildWithName ("DRUMMAP"));
+    const auto srcDoc = DrumDocument::fromValueTree (content->getChildWithName ("DRUMDOC"));
+
+    editorModel->perform ("Load groove " + file.getFileNameWithoutExtension(), [&] (DrumDocument& d, DrumMap& m)
+    {
+        if (keepMyMap)
+        {
+            d = remapDocument (srcDoc, srcMap, m);
+        }
+        else
+        {
+            d = srcDoc;
+            m = srcMap;
+        }
+    });
+    editorModel->clearSelection();
+    return juce::Result::ok();
+}
+
+bool DrumInsertProcessor::isPresetParameter (const juce::String& id)
+{
+    return (id.startsWith ("gen_") || id.startsWith ("hum_")) && id != "gen_live";
+}
+
+juce::Result DrumInsertProcessor::savePreset (const juce::String& name)
+{
+    juce::ValueTree tree ("PRESET");
+    for (auto* p : AudioProcessor::getParameters())
+        if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p); ranged != nullptr && isPresetParameter (ranged->getParameterID()))
+            tree.setProperty (ranged->getParameterID(), ranged->convertFrom0to1 (ranged->getValue()), nullptr);
+
+    const auto style = metalStyleNames()[(int) generator->currentSettings().style];
+    return library->save (LibraryKind::preset, name, style + " generator + humanize settings", tree);
+}
+
+juce::Result DrumInsertProcessor::loadPreset (const juce::File& file)
+{
+    const auto content = library->load (file);
+    if (! content.has_value() || ! content->hasType ("PRESET"))
+        return juce::Result::fail ("Not a Drum Insert preset.");
+
+    for (int i = 0; i < content->getNumProperties(); ++i)
+    {
+        const auto id = content->getPropertyName (i).toString();
+        if (! isPresetParameter (id))
+            continue;
+        if (auto* p = parameters.getParameter (id))
+            p->setValueNotifyingHost (p->convertTo0to1 ((float) content->getProperty (id)));
+    }
+
+    syncHumanize();
+    return juce::Result::ok();
+}
+
+juce::Result DrumInsertProcessor::saveDrumMap (const juce::String& name)
+{
+    const auto map = editorModel->copyMap();
+    return library->save (LibraryKind::drumMap, name, juce::String (map.getNumLanes()) + " lanes", map.toValueTree());
+}
+
+juce::Result DrumInsertProcessor::loadDrumMap (const juce::File& file)
+{
+    const auto content = library->load (file);
+    if (! content.has_value() || ! content->hasType ("DRUMMAP"))
+        return juce::Result::fail ("Not a Drum Insert drum map.");
+
+    auto imported = DrumMap::fromValueTree (*content);
+    editorModel->perform ("Load drum map " + file.getFileNameWithoutExtension(), [&] (DrumDocument& d, DrumMap& m)
+    {
+        auto newMap = imported;
+        d = remapDocument (d, m, newMap);
+        m = newMap;
+    });
+    return juce::Result::ok();
+}
+
+MidiExportOptions DrumInsertProcessor::makeExportOptions (bool humanized, int loops) const
+{
+    MidiExportOptions o;
+    o.humanized = humanized;
+    o.loops = loops;
+    o.bpm = getTransportBpm();
+    o.humanize = HumanizeParameters::read (parameters);
+    for (int i = 0; i < numSlots; ++i)
+    {
+        o.slotChannels[(size_t) i] = rack.getSlot (i).midiChannel.load();
+        const auto info = rack.getSlotInfo (i);
+        o.slotNames.add (info.hasInstance ? info.name : "Slot " + juce::String (i + 1));
+    }
+    return o;
+}
+
+juce::Result DrumInsertProcessor::exportMidi (const juce::File& file, bool humanized, int loops)
+{
+    const auto doc = editorModel->copyDocument();
+    if (doc.getNotes().empty())
+        return juce::Result::fail ("There are no notes to export.");
+
+    const auto midi = di::exportMidi (doc, editorModel->copyMap(), makeExportOptions (humanized, loops));
+    return writeMidiFile (midi, file) ? juce::Result::ok() : juce::Result::fail ("Could not write " + file.getFullPathName());
+}
+
+juce::File DrumInsertProcessor::writeDragMidiFile (bool humanized)
+{
+    const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("DrumInsert");
+    folder.createDirectory();
+    const auto file = folder.getChildFile ("Drum Insert Groove.mid");
+    return exportMidi (file, humanized, 1).wasOk() ? file : juce::File();
+}
+
+bool DrumInsertProcessor::canImportFile (const juce::File& f)
+{
+    return f.hasFileExtension ("mid;midi;digroove;dipreset;drummap");
+}
+
+juce::String DrumInsertProcessor::importDroppedFile (const juce::File& f)
+{
+    if (f.hasFileExtension ("mid;midi"))
+        return importMidiLoop (f, generator->getTargetSlot());
+
+    const auto kind = library->kindOf (f);
+    if (! kind.has_value())
+        return "That file is not something Drum Insert can open.";
+
+    juce::Result r = juce::Result::ok();
+    switch (*kind)
+    {
+        case LibraryKind::groove:  r = loadGroove (f, true); break;
+        case LibraryKind::preset:  r = loadPreset (f); break;
+        case LibraryKind::drumMap: r = loadDrumMap (f); break;
+    }
+    return r.getErrorMessage();
 }
 
 //==============================================================================
@@ -309,6 +472,9 @@ void DrumInsertProcessor::loadInstrument (int slot, const juce::PluginDescriptio
                                           std::function<void (const juce::String&)> onDone)
 {
     std::weak_ptr<bool> weakAlive = alive;
+
+    // A different instrument has different outputs: start from "follow the slot" routing.
+    rack.resetBusRoutes (slot);
 
     rack.loadPlugin (slot, description, [this, weakAlive, slot, description, onDone] (const juce::String& error)
     {

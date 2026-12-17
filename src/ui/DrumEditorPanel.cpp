@@ -21,8 +21,9 @@ namespace
 }
 
 DrumEditorPanel::DrumEditorPanel (DrumInsertProcessor& p)
-    : processor (p), model (p.getEditorModel()), grid (p)
+    : processor (p), model (p.getEditorModel()), grid (p), dragSource (p)
 {
+    addAndMakeVisible (dragSource);
     addAndMakeVisible (grid);
 
     for (auto* b : { &gridViewButton, &pianoViewButton })
@@ -266,25 +267,9 @@ void DrumEditorPanel::showMapMenu()
                 safe->model.perform ("Import drum map", [&] (DrumDocument& d, DrumMap& map)
                 {
                     // Notes follow their kit piece into the imported map where possible.
-                    std::map<int, int> laneFor;
-                    for (const auto& l : map.getLanes())
-                        for (const auto& i : imported.getLanes())
-                            if ((l.role != DrumRole::none && l.role == i.role) || l.name == i.name)
-                            {
-                                laneFor[l.uid] = i.uid;
-                                break;
-                            }
-
-                    auto newDoc = d;
-                    newDoc.clear();
-                    for (auto n : d.getNotes())
-                        if (auto it = laneFor.find (n.lane); it != laneFor.end())
-                        {
-                            n.lane = it->second;
-                            newDoc.add (n);
-                        }
-                    d = newDoc;
-                    map = imported;
+                    auto newMap = imported;
+                    d = remapDocument (d, map, newMap);
+                    map = newMap;
                 });
             });
         }
@@ -337,7 +322,8 @@ void DrumEditorPanel::resized()
     place (row2, duplicateButton, 84, 2);
     place (row2, deleteButton, 64, 12);
     place (row2, clearButton, 60, 12);
-    place (row2, mapButton, 90);
+    place (row2, mapButton, 90, 12);
+    place (row2, dragSource, juce::jmin (180, juce::jmax (120, row2.getWidth())));
 
     grid.setBounds (r);
 }

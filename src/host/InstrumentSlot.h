@@ -8,6 +8,16 @@ namespace di
 
 inline constexpr int numInstrumentSlots = 8;            // UI and parameters; engine is size-agnostic
 inline constexpr int maxLatencyCompensation = 1 << 15;  // samples, per slot
+inline constexpr int numAuxOutputs = 16;                // Drum Insert's extra stereo outputs
+inline constexpr int maxHostedOutputBuses = 32;         // routable outputs per hosted instrument
+
+/** Where one output of a hosted instrument goes. */
+namespace busroute
+{
+    inline constexpr int followSlot = -2;  // the slot's Main / Own Out setting (default)
+    inline constexpr int off = -1;
+    inline constexpr int main = 0;         // 1..numAuxOutputs = Aux N
+}
 
 enum class MidiInputMode { generatorOnly = 0, dawOnly = 1, generatorAndDaw = 2 };
 enum class OutputRoute { mainOnly = 0, auxOnly = 1, mainAndAux = 2 };
@@ -22,7 +32,17 @@ struct HostedInstance
     double preparedSampleRate = 0.0;
     int preparedBlockSize = 0;
     std::atomic<int> latencySamples { 0 };
-    int mainOutputChannels = 2;
+
+    struct OutputBus
+    {
+        int firstChannel = 0;
+        int numChannels = 0;
+        juce::String name;
+    };
+    std::vector<OutputBus> outputBuses;     // the instrument's outputs (main first)
+    int numOutputChannels = 0;
+    juce::AudioBuffer<float> delayLine;     // latency compensation, one line per output channel
+    int delayWritePos = 0;
 
     HostedInstance() = default;
     ~HostedInstance()
@@ -69,10 +89,18 @@ struct InstrumentSlot
     std::atomic<float>* volumeDbParam = nullptr;
     std::atomic<float>* panParam = nullptr;
 
+    // [atomic] per hosted output: busroute::followSlot / off / main / aux 1..16
+    std::array<std::atomic<int>, maxHostedOutputBuses> busRoutes;
+
+    InstrumentSlot()
+    {
+        for (auto& r : busRoutes)
+            r.store (busroute::followSlot);
+    }
+
     // [audio]
     juce::SmoothedValue<float> gainLeft, gainRight;
-    juce::AudioBuffer<float> delayLine;  // latency compensation (2 x maxLatencyCompensation)
-    int delayWritePos = 0;
+    std::vector<float> gainRampLeft, gainRampRight;   // per-sample gains, shared by every output
 
     // message thread
     int loadGeneration = 0;

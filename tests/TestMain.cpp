@@ -67,6 +67,19 @@ static int renderScreenshot (const juce::File& out)
     juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
     ok = snapshot (*editor, out.getSiblingFile (out.getFileNameWithoutExtension() + "-performance.png")) && ok;
 
+    juce::TemporaryFile libDir;
+    proc.setLibrary (std::make_unique<di::Library> (libDir.getFile()));
+    proc.saveGroove ("Death - verse blast");
+    proc.saveGroove ("Death - chorus double bass");
+    proc.saveGroove ("Breakdown 140");
+    for (auto* child : editor->getChildren())
+        if (auto* b = dynamic_cast<juce::TextButton*> (child); b != nullptr && b->getButtonText() == "Library")
+            b->triggerClick();
+    juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
+    ok = snapshot (*editor, out.getSiblingFile (out.getFileNameWithoutExtension() + "-library.png")) && ok;
+    editor.reset();
+    libDir.getFile().deleteRecursively();
+
     editor.reset();
     proc.releaseResources();
     mapsDir.getFile().deleteRecursively();

@@ -27,8 +27,8 @@ a phase is only "done" when it has working code **and** automated tests.
 | 4 | MIDI drum editor (drum grid / step sequencer, piano roll, velocity, drum maps) + automatic instrument note maps | ✅ Done and tested |
 | 5 | Metal drum generator (14 styles, knob panel, live regeneration) | ✅ Done and tested |
 | 6 | Humanization, dedicated double bass / snare / cymbal sections, live modification | ✅ Done and tested |
-| 7 | Presets, MIDI export/drag-and-drop, pattern library, multi-out mapping | ⏳ Next (project save/restore is already done) |
-| 8 | Performance work + DAW compatibility matrix | ⏳ |
+| 7 | Library (grooves, presets, drum maps), MIDI export / import / drag-and-drop, multi-output routing | ✅ Done and tested |
+| 8 | Performance work + DAW compatibility matrix | ⏳ Next |
 | 9 | Windows installer, macOS DMG, signing/notarisation | ⏳ |
 
 ### What works today
@@ -76,6 +76,14 @@ a phase is only "done" when it has working code **and** automated tests.
 - Generate into the whole loop or chosen bars, or make a new variation of only the kick,
   snare, cymbals or toms/fills. Everything lands in the Drum Editor, so it is all editable,
   and it plays through each instrument's own note map.
+- **Library page**: save and load **grooves** (optionally keeping your own drum map, so
+  your instrument mappings survive), **presets** (every generator, section and humanize
+  control) and **drum maps**. Items are stored as files in your user folder; deleting moves
+  them to the trash.
+- **MIDI**: export the loop as a MIDI file (one track per slot on the slot's channel, with
+  tempo and time signature, on the grid or as heard with humanization, 1-16 loops), import
+  MIDI, **drag MIDI straight into a DAW track**, and drop .mid / groove / preset / drum map
+  files anywhere on the plugin.
 - **Performance page, with dedicated sections**:
   - *Double bass / kick*: mode (continuous, bursts, gallops), subdivision (8ths, 16ths,
     16th triplets, 32nd bursts), burst length, density, velocity, accents, foot balance.
@@ -92,8 +100,12 @@ a phase is only "done" when it has working code **and** automated tests.
   limits always hold: no hit moves past its neighbour (at most 35% of the gap, at most
   25 ms), ghost notes stay ghost notes, accents stay accents, and the loop downbeat is never
   pulled early. "Bake humanize into notes" makes it permanent (undoable).
-- **Audio return**: per-slot level/pan, main stereo mix and 8 optional stereo outputs,
-  plugin latency reported to the DAW, and slots time-aligned (latency compensation).
+- **Audio return**: per-slot level/pan, a main stereo mix and 16 optional stereo outputs.
+  Plugin latency is reported to the DAW and slots stay time-aligned (latency compensation).
+- **Multi-output instruments**: each of an instrument's own outputs (for example SD3 or
+  SSD set to separate kick / snare / toms / overheads outputs) can go to Main, any of the
+  16 Drum Insert outputs, or Off, using the slot's **Outs** menu. By default every output
+  follows the slot, so nothing is ever lost. Routing is saved with the project.
 - **Project save/restore**: hosted instruments, their full internal state, routing and the
   pattern. An instrument that is missing when a project is reopened keeps its saved data and
   writes it back unchanged, so opening the project on a machine without it doesn't destroy anything.
@@ -121,7 +133,7 @@ at strictness 5, and uploads the zipped VST3 as a build artifact.
 
 ## Tests
 
-`DrumInsertTests` runs 3,000+ checks, including:
+`DrumInsertTests` runs 3,100+ checks, including:
 
 - the MIDI scheduler at 44.1 / 48 / 88.2 / 96 / 192 kHz and 32 to 1000-sample blocks, tempo
   changes, loops, locates, and a randomised stress run that checks no note is ever stuck or doubled;
@@ -149,6 +161,11 @@ at strictness 5, and uploads the zipped VST3 as a build artifact.
   foot balance, drift smoothness, push/lay-back accuracy to 0.01 ms through the plugin,
   baking = exactly what was heard; every section control's effect on the generated part;
   projects reloading bit-for-bit.
+
+- multi-output routing through a real two-output VST3 (default sum, per-output
+  destinations, off, saved with the project); library save/load/rename/delete; groove
+  loading with and without your drum map; presets; MIDI export structure, export then
+  re-import giving back the identical loop, and humanized export.
 
 **Which instruments report their note names is up to each instrument's maker.** It is not
 known yet whether Superior Drummer 3, SSD5, EZdrummer 3, RS Drums or Kontakt do. That is

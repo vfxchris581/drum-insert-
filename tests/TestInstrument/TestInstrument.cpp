@@ -12,7 +12,8 @@ class TestInstrument final : public juce::AudioProcessor
 {
 public:
     TestInstrument()
-        : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true))
+        : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true)
+                                           .withOutput ("Cymbals", juce::AudioChannelSet::stereo(), true))
     {
         addParameter (latencyParam = new juce::AudioParameterInt ({ "latency", 1 }, "Latency", 0, 4096, 0));
         addParameter (tagParam = new juce::AudioParameterFloat ({ "tag", 1 }, "Tag", 0.0f, 1.0f, 0.0f));
@@ -57,7 +58,12 @@ public:
 
     bool isBusesLayoutSupported (const BusesLayout& l) const override
     {
-        return l.getMainOutputChannelSet() == juce::AudioChannelSet::stereo();
+        if (l.getMainOutputChannelSet() != juce::AudioChannelSet::stereo())
+            return false;
+        for (int i = 1; i < l.outputBuses.size(); ++i)
+            if (! l.outputBuses[i].isDisabled() && l.outputBuses[i] != juce::AudioChannelSet::stereo())
+                return false;
+        return true;
     }
 
     void prepareToPlay (double, int) override
@@ -73,13 +79,16 @@ public:
         buffer.clear();
         int pos = 0;
 
+        // Like a multi-output drum instrument: notes 60 and up come out of the second output.
+        const bool hasSecond = buffer.getNumChannels() >= 4;
         auto render = [&] (int until)
         {
             for (; pos < until; ++pos)
                 if (heldNote >= 0)
                 {
-                    buffer.setSample (0, pos, (float) heldNote / 128.0f);
-                    buffer.setSample (1, pos, (float) heldVelocity / 127.0f);
+                    const int ch = (heldNote >= 60 && hasSecond) ? 2 : 0;
+                    buffer.setSample (ch, pos, (float) heldNote / 128.0f);
+                    buffer.setSample (ch + 1, pos, (float) heldVelocity / 127.0f);
                 }
         };
 

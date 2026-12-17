@@ -6,6 +6,8 @@
 #include "../editor/EditorModel.h"
 #include "../generator/GeneratorController.h"
 #include "HumanizeParameters.h"
+#include "../core/MidiExport.h"
+#include "../library/Library.h"
 #include "../host/InstrumentRack.h"
 #include "../host/PluginScanManager.h"
 #include "../host/InstrumentRecognizer.h"
@@ -89,6 +91,29 @@ public:
     InstrumentRecognizer& getRecognizer() noexcept { return *recognizer; }
     void setRecognizer (std::unique_ptr<InstrumentRecognizer> r) { recognizer = std::move (r); }
 
+    // --- library, MIDI export, drag and drop -------------------------------------------
+    Library& getLibrary() noexcept { return *library; }
+    void setLibrary (std::unique_ptr<Library> l) { library = std::move (l); }
+
+    juce::Result saveGroove (const juce::String& name);
+    /** keepMyMap: notes move onto your current lanes (instrument mappings kept);
+        otherwise the groove's own drum map replaces yours. Undoable. */
+    juce::Result loadGroove (const juce::File&, bool keepMyMap);
+    juce::Result savePreset (const juce::String& name);
+    juce::Result loadPreset (const juce::File&);
+    juce::Result saveDrumMap (const juce::String& name);
+    juce::Result loadDrumMap (const juce::File&);
+    /** The DAW-automatable controls a preset stores (generator, sections, humanize). */
+    static bool isPresetParameter (const juce::String& paramId);
+
+    MidiExportOptions makeExportOptions (bool humanized, int loops) const;
+    juce::Result exportMidi (const juce::File&, bool humanized, int loops);
+    /** Writes the loop to a temporary .mid file for dragging into the DAW. */
+    juce::File writeDragMidiFile (bool humanized);
+    /** Handles a file dropped on the plugin: .mid, or a library file. Returns error text. */
+    juce::String importDroppedFile (const juce::File&);
+    static bool canImportFile (const juce::File&);
+
     /** Publishes a compiled pattern to the audio engine (the editor model does this). */
     void setPattern (const Pattern&);
     Pattern getPattern() const;
@@ -119,6 +144,7 @@ private:
     std::unique_ptr<GeneratorController> generator;
     std::atomic<double> transportBpm { 120.0 };
     std::unique_ptr<InstrumentRecognizer> recognizer = std::make_unique<InstrumentRecognizer>();
+    std::unique_ptr<Library> library = std::make_unique<Library>();
     std::array<SlotMapInfo, (size_t) numSlots> slotMapInfo;
     std::array<InstrumentMap, (size_t) numSlots> slotInstrumentMaps;
     juce::ChangeBroadcaster mapInfoBroadcaster;
@@ -127,8 +153,8 @@ private:
     // audio thread state
     MidiScheduler scheduler;
     std::array<juce::MidiBuffer, (size_t) numSlots> slotMidi;
-    std::array<juce::AudioBuffer<float>, (size_t) numSlots> auxViews;
-    std::array<juce::AudioBuffer<float>*, (size_t) numSlots> auxPointers {};
+    std::array<juce::AudioBuffer<float>, (size_t) numAuxOutputs> auxViews;
+    std::array<juce::AudioBuffer<float>*, (size_t) numAuxOutputs> auxPointers {};
     std::array<HostedInstance*, (size_t) numSlots> lastInstance {};
     std::array<bool, (size_t) numSlots> wasEnabled {};
     juce::AudioBuffer<float> mainView;

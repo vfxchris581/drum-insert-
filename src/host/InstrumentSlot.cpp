@@ -42,7 +42,21 @@ void HostedInstance::prepare (double sampleRate, int blockSize, bool nonRealtime
     buffer.setSize (channels, blockSize, false, true, false);
     buffer.clear();
 
-    mainOutputChannels = plugin->getBusCount (false) > 0 ? plugin->getChannelCountOfBus (false, 0) : 0;
+    outputBuses.clear();
+    numOutputChannels = plugin->getTotalNumOutputChannels();
+    for (int b = 0; b < juce::jmin (plugin->getBusCount (false), maxHostedOutputBuses); ++b)
+    {
+        const auto channels = plugin->getChannelCountOfBus (false, b);
+        if (channels <= 0)
+            continue;
+        auto* bus = plugin->getBus (false, b);
+        outputBuses.push_back ({ plugin->getChannelIndexInProcessBlockBuffer (false, b, 0), channels,
+                                 bus != nullptr ? bus->getName() : "Output " + juce::String (b + 1) });
+    }
+
+    delayLine.setSize (juce::jmax (1, numOutputChannels), maxLatencyCompensation, false, true, false);
+    delayLine.clear();
+    delayWritePos = 0;
     latencySamples = plugin->getLatencySamples();
     preparedSampleRate = sampleRate;
     preparedBlockSize = blockSize;

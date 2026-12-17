@@ -47,7 +47,8 @@ public:
     bool isEnabledForAudio (int slot) const noexcept;
     const InstrumentSlot& getSlot (int slot) const noexcept { return slots[(size_t) slot]; }
 
-    /** Renders every slot. `aux[i]` is the slot's own output bus or nullptr if disabled. */
+    /** Renders every slot. `aux` has numAuxOutputs entries (nullptr = that output is disabled);
+        aux[i] for i < numSlots is slot i's "Own Out". */
     void process (const SlotRender* modes, juce::MidiBuffer* slotMidi,
                   juce::AudioBuffer<float>& mainOut, juce::AudioBuffer<float>* const* aux,
                   const juce::AudioPlayHead::PositionInfo& position, int numSamples) noexcept;
@@ -66,6 +67,12 @@ public:
     void setInputMode (int slot, MidiInputMode);
     void setDawInputChannel (int slot, int channel);
     void setOutputRoute (int slot, OutputRoute);
+
+    /** Routing of the hosted instrument's individual outputs (e.g. SD3 kick/snare/overheads). */
+    void setBusRoute (int slot, int bus, int route);         // busroute::followSlot / off / main / 1..16
+    int getBusRoute (int slot, int bus) const;
+    void resetBusRoutes (int slot);
+    juce::StringArray getOutputBusNames (int slot) const;    // message thread
 
     int getTotalLatencySamples() const noexcept { return totalLatency.load(); }
     bool isBusy() const;           // any slot still loading

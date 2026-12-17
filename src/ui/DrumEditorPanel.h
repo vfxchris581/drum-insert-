@@ -1,6 +1,7 @@
 #pragma once
 
 #include "DrumGridComponent.h"
+#include "LibraryPanel.h"
 
 namespace di
 {
@@ -38,6 +39,7 @@ private:
                      duplicateButton { "Duplicate" }, deleteButton { "Delete" }, clearButton { "Clear" },
                      mapButton { "Drum Map" }, zoomInButton { "+" }, zoomOutButton { "-" };
 
+    MidiDragSource dragSource;
     std::unique_ptr<juce::FileChooser> chooser;
 };
 

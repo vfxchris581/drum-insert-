@@ -226,6 +226,56 @@ public:
         editorNotesPlayThroughRecognisedMap();
         editsWhileAudioRuns();
         oldSessionsStillOpen();
+        multiOutputRouting();
+    }
+
+    void multiOutputRouting()
+    {
+        beginTest ("Each output of a multi-output instrument can go to its own Drum Insert output");
+        Session s (48000.0, 256, true);
+        auto& rack = s.proc->getRack();
+        expect (s.load (0, description));
+
+        const auto names = rack.getOutputBusNames (0);
+        expectEquals (names.size(), 2);
+        expectEquals (names[1], juce::String ("Cymbals"));
+
+        Pattern p (4.0);
+        p.setNotes ({ { 0.0, 0.5, 0, 36, 100 }, { 1.0, 0.5, 0, 64, 90 } });
+        s.proc->setPattern (p);
+
+        // Default: everything the instrument outputs follows the slot (Main).
+        s.render (48000);
+        const auto mainL = s.busChannel (0);
+        expectWithinAbsoluteError (s.at (mainL, 10), 36 / 128.0f, 1.0e-5f);
+        expectWithinAbsoluteError (s.at (mainL, 24000 + 10), 64 / 128.0f, 1.0e-5f, "second output summed into main by default");
+
+        // Instrument output 2 -> Drum Insert Aux 9, output 1 stays on Main.
+        rack.setBusRoute (0, 1, 9);
+        const auto from = s.samplePos;   // next loop starts at 4 beats = 96000
+        s.render (96000 + 48000 - from);
+        const auto aux9 = s.busChannel (9);
+        expectWithinAbsoluteError (s.at (mainL, 96000 + 10), 36 / 128.0f, 1.0e-5f);
+        expectWithinAbsoluteError (s.at (mainL, 96000 + 24000 + 10), 0.0f, 1.0e-6f, "cymbal output no longer on main");
+        expectWithinAbsoluteError (s.at (aux9, 96000 + 24000 + 10), 64 / 128.0f, 1.0e-5f, "cymbal output on Aux 9");
+        expectWithinAbsoluteError (s.at (aux9 + 1, 96000 + 24000 + 10), 90 / 127.0f, 1.0e-5f);
+        expectWithinAbsoluteError (s.at (aux9, 96000 + 10), 0.0f, 1.0e-6f);
+
+        // Off silences that output.
+        rack.setBusRoute (0, 1, busroute::off);
+        s.render (2 * 96000 + 48000 - s.samplePos);
+        for (int ch = 0; ch < s.proc->getTotalNumOutputChannels(); ++ch)
+            expectWithinAbsoluteError (s.at (ch, 2 * 96000 + 24000 + 10), 0.0f, 1.0e-6f);
+
+        beginTest ("Output routing is saved with the project");
+        rack.setBusRoute (0, 1, 12);
+        juce::MemoryBlock state;
+        s.proc->getStateInformation (state);
+        Session r (48000.0, 256, true);
+        r.proc->setStateInformation (state.getData(), (int) state.getSize());
+        expect (waitUntil ([&] { return ! r.proc->getRack().isBusy(); }));
+        expectEquals (r.proc->getRack().getBusRoute (0, 1), 12);
+        expectEquals (r.proc->getRack().getBusRoute (0, 0), busroute::followSlot);
     }
 
     //==============================================================================

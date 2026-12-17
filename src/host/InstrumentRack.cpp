@@ -83,9 +83,8 @@ void InstrumentRack::prepare (double newSampleRate, int newMaxBlockSize, bool is
 
     for (auto& s : slots)
     {
-        s.delayLine.setSize (2, maxLatencyCompensation, false, true, false);
-        s.delayLine.clear();
-        s.delayWritePos = 0;
+        s.gainRampLeft.assign ((size_t) maxBlockSize, 1.0f);
+        s.gainRampRight.assign ((size_t) maxBlockSize, 1.0f);
         s.gainLeft.reset (sampleRate, 0.02);
         s.gainRight.reset (sampleRate, 0.02);
         s.gainLeft.setCurrentAndTargetValue (1.0f);
@@ -150,11 +149,8 @@ void InstrumentRack::process (const SlotRender* modes, juce::MidiBuffer* slotMid
         view.clear();
         inst->plugin->processBlock (view, slotMidi[i]);
 
-        if (modes[i] == SlotRender::flushOnly || inst->mainOutputChannels <= 0)
+        if (modes[i] == SlotRender::flushOnly || inst->numOutputChannels <= 0 || (int) s.gainRampLeft.size() < numSamples)
             continue;
-
-        auto* left = view.getWritePointer (0);
-        auto* right = inst->mainOutputChannels >= 2 ? view.getWritePointer (1) : left;
 
         // Latency compensation: delay faster instruments to line up with the slowest one.
         const auto delay = juce::jlimit (0, maxLatencyCompensation - 1,
@@ -162,13 +158,13 @@ void InstrumentRack::process (const SlotRender* modes, juce::MidiBuffer* slotMid
         if (delay > 0)
         {
             constexpr int mask = maxLatencyCompensation - 1;
-            const int channelsToDelay = (right == left) ? 1 : 2;
+            const auto channels = juce::jmin (inst->numOutputChannels, view.getNumChannels(), inst->delayLine.getNumChannels());
 
-            for (int ch = 0; ch < channelsToDelay; ++ch)
+            for (int ch = 0; ch < channels; ++ch)
             {
-                auto* data = ch == 0 ? left : right;
-                auto* line = s.delayLine.getWritePointer (ch);
-                auto w = s.delayWritePos;
+                auto* data = view.getWritePointer (ch);
+                auto* line = inst->delayLine.getWritePointer (ch);
+                auto w = inst->delayWritePos;
 
                 for (int n = 0; n < numSamples; ++n)
                 {
@@ -178,41 +174,71 @@ void InstrumentRack::process (const SlotRender* modes, juce::MidiBuffer* slotMid
                 }
             }
 
-            s.delayWritePos = (s.delayWritePos + numSamples) & mask;
+            inst->delayWritePos = (inst->delayWritePos + numSamples) & mask;
         }
 
-        // Gain and balance (unity at centre).
+        // Gain and balance (unity at centre), one ramp shared by all of this slot's outputs.
         const auto volumeDb = s.volumeDbParam != nullptr ? s.volumeDbParam->load (std::memory_order_relaxed) : 0.0f;
         const auto pan = s.panParam != nullptr ? s.panParam->load (std::memory_order_relaxed) : 0.0f;
         const auto gain = volumeDb <= -59.9f ? 0.0f : juce::Decibels::decibelsToGain (volumeDb);
         s.gainLeft.setTargetValue (gain * juce::jmin (1.0f, 1.0f - pan));
         s.gainRight.setTargetValue (gain * juce::jmin (1.0f, 1.0f + pan));
-
-        const auto route = (OutputRoute) s.outputRoute.load (std::memory_order_relaxed);
-        const bool toMain = route != OutputRoute::auxOnly && mainChannels > 0;
-        auto* auxBuffer = (route != OutputRoute::mainOnly && aux != nullptr) ? aux[i] : nullptr;
-
-        float* mainL = toMain ? mainOut.getWritePointer (0) : nullptr;
-        float* mainR = toMain && mainChannels > 1 ? mainOut.getWritePointer (1) : nullptr;
-        float* auxL = auxBuffer != nullptr && auxBuffer->getNumChannels() > 0 ? auxBuffer->getWritePointer (0) : nullptr;
-        float* auxR = auxBuffer != nullptr && auxBuffer->getNumChannels() > 1 ? auxBuffer->getWritePointer (1) : nullptr;
-
         for (int n = 0; n < numSamples; ++n)
         {
-            const auto l = left[n] * s.gainLeft.getNextValue();
-            const auto r = right[n] * s.gainRight.getNextValue();
+            s.gainRampLeft[(size_t) n] = s.gainLeft.getNextValue();
+            s.gainRampRight[(size_t) n] = s.gainRight.getNextValue();
+        }
 
-            if (mainL != nullptr)
+        const auto slotRoute = (OutputRoute) s.outputRoute.load (std::memory_order_relaxed);
+
+        for (size_t b = 0; b < inst->outputBuses.size(); ++b)
+        {
+            const auto& bus = inst->outputBuses[b];
+            if (bus.firstChannel + bus.numChannels > view.getNumChannels())
+                continue;
+
+            // Resolve destinations for this output.
+            bool toMain = false;
+            int auxIndex = -1;
+            const auto route = s.busRoutes[b].load (std::memory_order_relaxed);
+
+            if (route == busroute::followSlot)
             {
-                if (mainR != nullptr) { mainL[n] += l; mainR[n] += r; }
-                else                  { mainL[n] += 0.5f * (l + r); }
+                toMain = slotRoute != OutputRoute::auxOnly;
+                auxIndex = slotRoute != OutputRoute::mainOnly ? i : -1;
+            }
+            else if (route == busroute::main)
+            {
+                toMain = true;
+            }
+            else if (route >= 1 && route <= numAuxOutputs)
+            {
+                auxIndex = route - 1;
             }
 
-            if (auxL != nullptr)
+            const auto* left = view.getReadPointer (bus.firstChannel);
+            const auto* right = bus.numChannels >= 2 ? view.getReadPointer (bus.firstChannel + 1) : left;
+
+            auto mixInto = [&] (juce::AudioBuffer<float>& dest)
             {
-                if (auxR != nullptr) { auxL[n] += l; auxR[n] += r; }
-                else                 { auxL[n] += 0.5f * (l + r); }
-            }
+                if (dest.getNumChannels() <= 0)
+                    return;
+                auto* dl = dest.getWritePointer (0);
+                auto* dr = dest.getNumChannels() > 1 ? dest.getWritePointer (1) : nullptr;
+                for (int n = 0; n < numSamples; ++n)
+                {
+                    const auto l = left[n] * s.gainRampLeft[(size_t) n];
+                    const auto r = right[n] * s.gainRampRight[(size_t) n];
+                    if (dr != nullptr) { dl[n] += l; dr[n] += r; }
+                    else               { dl[n] += 0.5f * (l + r); }
+                }
+            };
+
+            if (toMain && mainChannels > 0)
+                mixInto (mainOut);
+
+            if (auxIndex >= 0 && auxIndex < numAuxOutputs && aux != nullptr && aux[auxIndex] != nullptr)
+                mixInto (*aux[auxIndex]);
         }
     }
 }
@@ -366,6 +392,35 @@ void InstrumentRack::setInputMode (int slot, MidiInputMode m)    { slots[(size_t
 void InstrumentRack::setDawInputChannel (int slot, int channel)  { slots[(size_t) slot].dawInputChannel = juce::jlimit (0, 16, channel); sendChangeMessage(); }
 void InstrumentRack::setOutputRoute (int slot, OutputRoute r)    { slots[(size_t) slot].outputRoute = (int) r; sendChangeMessage(); }
 
+void InstrumentRack::setBusRoute (int slot, int bus, int route)
+{
+    if (juce::isPositiveAndBelow (bus, maxHostedOutputBuses))
+        slots[(size_t) slot].busRoutes[(size_t) bus] = juce::jlimit (busroute::followSlot, numAuxOutputs, route);
+    sendChangeMessage();
+}
+
+int InstrumentRack::getBusRoute (int slot, int bus) const
+{
+    return juce::isPositiveAndBelow (bus, maxHostedOutputBuses) ? slots[(size_t) slot].busRoutes[(size_t) bus].load() : busroute::off;
+}
+
+void InstrumentRack::resetBusRoutes (int slot)
+{
+    for (auto& r : slots[(size_t) slot].busRoutes)
+        r = busroute::followSlot;
+    sendChangeMessage();
+}
+
+juce::StringArray InstrumentRack::getOutputBusNames (int slot) const
+{
+    const juce::ScopedLock sl (structureLock);
+    juce::StringArray names;
+    if (const auto* inst = slots[(size_t) slot].instance.get())
+        for (const auto& b : inst->outputBuses)
+            names.add (b.name + (b.numChannels == 1 ? " (mono)" : ""));
+    return names;
+}
+
 bool InstrumentRack::isBusy() const
 {
     for (const auto& s : slots)
@@ -417,6 +472,18 @@ juce::ValueTree InstrumentRack::saveSlot (int slot) const
     tree.setProperty (idDawChannel, s.dawInputChannel.load(), nullptr);
     tree.setProperty (idRoute, s.outputRoute.load(), nullptr);
 
+    juce::StringArray routes;
+    bool anyCustom = false;
+    for (const auto& r : s.busRoutes)
+    {
+        routes.add (juce::String (r.load()));
+        anyCustom = anyCustom || r.load() != busroute::followSlot;
+    }
+    if (anyCustom)
+        tree.setProperty ("busRoutes", routes.joinIntoString (","), nullptr);
+    else
+        tree.removeProperty ("busRoutes", nullptr);
+
     if (auto* inst = s.instance.get())
     {
         if (auto xml = inst->description.createXml())
@@ -463,6 +530,11 @@ void InstrumentRack::restoreState (const juce::ValueTree& tree)
         s.inputMode = juce::jlimit (0, 2, (int) child.getProperty (idInputMode, 2));
         s.dawInputChannel = juce::jlimit (0, 16, (int) child.getProperty (idDawChannel, 0));
         s.outputRoute = juce::jlimit (0, 2, (int) child.getProperty (idRoute, 0));
+
+        const auto routes = juce::StringArray::fromTokens (child.getProperty ("busRoutes").toString(), ",", "");
+        for (int b = 0; b < maxHostedOutputBuses; ++b)
+            s.busRoutes[(size_t) b] = b < routes.size() ? juce::jlimit (busroute::followSlot, numAuxOutputs, routes[b].getIntValue())
+                                                        : busroute::followSlot;
 
         const auto descText = child.getProperty (idDescription).toString();
         if (descText.isEmpty())

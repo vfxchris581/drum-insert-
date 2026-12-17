@@ -29,6 +29,10 @@ SlotStrip::SlotStrip (DrumInsertProcessor& p, int slotIndex) : processor (p), sl
     editButton.onClick = [this] { processor.getWindowManager().showWindow (slot); };
     addAndMakeVisible (editButton);
 
+    outsButton.setTooltip ("Send each of the instrument's own outputs (e.g. kick, snare, overheads) to its own Drum Insert output");
+    outsButton.onClick = [this] { showOutputsMenu(); };
+    addAndMakeVisible (outsButton);
+
     mapButton.setTooltip ("Note map for this instrument: re-read, save, add lanes");
     mapButton.onClick = [this] { showMapMenu(); };
     addAndMakeVisible (mapButton);
@@ -179,6 +183,7 @@ void SlotStrip::refresh()
 
     editButton.setEnabled (info.hasInstance);
     mapButton.setEnabled (info.hasInstance);
+    outsButton.setEnabled (info.hasInstance);
     unloadButton.setEnabled (info.hasInstance || info.isMissing || info.isLoading);
 
     midiChannelBox.setSelectedId (s.midiChannel.load(), juce::dontSendNotification);
@@ -253,6 +258,50 @@ void SlotStrip::showLoadMenu()
                             if (juce::isPositiveAndBelow (result - 1, instruments.size()))
                                 proc.loadInstrument (safe->slot, instruments.getReference (result - 1));
                         });
+}
+
+void SlotStrip::showOutputsMenu()
+{
+    auto& rack = processor.getRack();
+    const auto names = rack.getOutputBusNames (slot);
+
+    juce::PopupMenu m;
+    m.addSectionHeader ("Instrument outputs -> Drum Insert outputs");
+
+    auto destName = [this] (int route)
+    {
+        if (route == busroute::followSlot) return juce::String ("Follow slot (") + outputBox.getText() + ")";
+        if (route == busroute::off)        return juce::String ("Off");
+        if (route == busroute::main)       return juce::String ("Main");
+        return route <= DrumInsertProcessor::numSlots ? "Slot " + juce::String (route) + " out" : "Aux " + juce::String (route);
+    };
+
+    for (int b = 0; b < names.size(); ++b)
+    {
+        const auto current = rack.getBusRoute (slot, b);
+        juce::PopupMenu sub;
+        for (int route = busroute::followSlot; route <= numAuxOutputs; ++route)
+        {
+            if (route == busroute::off) sub.addSeparator();
+            sub.addItem (1000 * (b + 1) + (route + 2), destName (route), true, route == current);
+        }
+        m.addSubMenu (names[b] + "  ->  " + destName (current), sub);
+    }
+
+    m.addSeparator();
+    m.addItem (1, "Reset all to Follow slot");
+    m.addItem (-1, "Extra outputs must also be enabled in your DAW", false);
+
+    juce::Component::SafePointer<SlotStrip> safe (this);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (outsButton), [safe] (int r)
+    {
+        if (safe == nullptr || r == 0) return;
+        auto& rk = safe->processor.getRack();
+        if (r == 1) { rk.resetBusRoutes (safe->slot); return; }
+        const int bus = r / 1000 - 1;
+        const int route = r % 1000 - 2;
+        rk.setBusRoute (safe->slot, bus, route);
+    });
 }
 
 void SlotStrip::showMapMenu()
@@ -348,6 +397,8 @@ void SlotStrip::resized()
     unloadButton.setBounds (r.removeFromRight (unloadW).withSizeKeepingCentre (unloadW, 26));
     r.removeFromRight (gap);
     mapButton.setBounds (r.removeFromRight (52).withSizeKeepingCentre (52, 26));
+    r.removeFromRight (gap);
+    outsButton.setBounds (r.removeFromRight (52).withSizeKeepingCentre (52, 26));
     r.removeFromRight (gap);
 
     auto buttonCol = r.removeFromLeft (editW);

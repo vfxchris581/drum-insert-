@@ -6,11 +6,14 @@
 #include "../ui/DrumEditorPanel.h"
 #include "../ui/GeneratorPanel.h"
 #include "../ui/PerformancePanel.h"
+#include "../ui/LibraryPanel.h"
 
 namespace di
 {
 
 class DrumInsertEditor final : public juce::AudioProcessorEditor,
+                               public juce::FileDragAndDropTarget,
+                               public juce::DragAndDropContainer,
                                private juce::ChangeListener,
                                private juce::Timer
 {
@@ -19,7 +22,13 @@ public:
     ~DrumInsertEditor() override;
 
     void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
     void resized() override;
+
+    bool isInterestedInFileDrag (const juce::StringArray&) override;
+    void fileDragEnter (const juce::StringArray&, int, int) override { dropHighlight = true; repaint(); }
+    void fileDragExit (const juce::StringArray&) override { dropHighlight = false; repaint(); }
+    void filesDropped (const juce::StringArray&, int, int) override;
 
 private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
@@ -38,10 +47,12 @@ private:
     double scanProgress = 0.0;
     juce::ProgressBar scanProgressBar { scanProgress };
 
-    juce::TextButton rackTab { "Instruments" }, editorTab { "Drum Editor" }, generatorTab { "Generator" }, performanceTab { "Performance" };
+    juce::TextButton rackTab { "Instruments" }, editorTab { "Drum Editor" }, generatorTab { "Generator" }, performanceTab { "Performance" }, libraryTab { "Library" };
     DrumEditorPanel editorPanel;
     GeneratorPanel generatorPanel;
     PerformancePanel performancePanel;
+    LibraryPanel libraryPanel;
+    bool dropHighlight = false;
     int currentPage = 0;
 
     juce::Viewport rackViewport;
