@@ -331,7 +331,7 @@ void DrumInsertProcessor::timerCallback()
         if (over != loggedOverBudget)
             DiagnosticsLog::write ("Audio overloads: " + juce::String (over - loggedOverBudget)
                                    + " blocks took longer than real time (peak load "
-                                   + juce::String (cpuMeter.getPeak() * 100.0, 0) + "%)");
+                                   + juce::String (juce::roundToInt (cpuMeter.getPeak() * 100.0)) + "%)");
         if (bad != loggedNonFinite)
             DiagnosticsLog::write ("Muted " + juce::String (bad - loggedNonFinite)
                                    + " blocks because an instrument produced invalid audio (NaN/Inf)");

@@ -77,6 +77,28 @@ static int renderScreenshot (const juce::File& out)
             b->triggerClick();
     juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
     ok = snapshot (*editor, out.getSiblingFile (out.getFileNameWithoutExtension() + "-library.png")) && ok;
+
+    // Diagnostics window, after some audio so the meter has numbers.
+    {
+        juce::AudioBuffer<float> buffer (proc.getTotalNumOutputChannels(), 256);
+        juce::MidiBuffer midi;
+        for (int i = 0; i < 400; ++i)
+            proc.processBlock (buffer, midi);
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
+
+        for (auto* child : editor->getChildren())
+            if (auto* b = dynamic_cast<juce::TextButton*> (child); b != nullptr && b->getButtonText().startsWith ("Load "))
+                b->triggerClick();
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (500);
+
+        for (int i = 0; i < juce::TopLevelWindow::getNumTopLevelWindows(); ++i)
+            if (auto* w = dynamic_cast<juce::DialogWindow*> (juce::TopLevelWindow::getTopLevelWindow (i)))
+            {
+                ok = snapshot (*w, out.getSiblingFile (out.getFileNameWithoutExtension() + "-diagnostics.png")) && ok;
+                delete w;
+                break;
+            }
+    }
     editor.reset();
     libDir.getFile().deleteRecursively();
 
