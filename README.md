@@ -185,9 +185,15 @@ instruments that don't, save your map once per instrument and it is applied auto
 
 ## Licence
 
-Drum Insert is built on JUCE, which is licensed under **AGPLv3 or a commercial JUCE licence**.
-A licence for this repository has not been chosen yet. Before any binaries are distributed,
-either release the source under AGPLv3 or buy a JUCE licence. See
-[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) and [`docs/RESEARCH.md`](docs/RESEARCH.md).
+Drum Insert is free and open-source software, released under the
+**GNU Affero General Public License v3** ([`LICENSE.md`](LICENSE.md)). Copyright © 2026 vfxchris581.
+
+What that means in practice:
+- Anyone may use, study, modify and share Drum Insert, including in commercial music production.
+  **Music you make with it is yours.** The licence covers the plugin's code, not your songs.
+- Anyone who distributes Drum Insert, or a modified version of it, must provide the full
+  source code of that version under the same licence.
+- It is built on JUCE, used under JUCE's AGPLv3 option, and the Steinberg VST3 SDK (MIT).
+  See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 
 Third-party instruments are not included and are the property of their makers.

@@ -21,12 +21,13 @@ Not used, deliberately:
 - **iPlug2 / DPF** — good client frameworks, but their hosting support is far behind JUCE's.
 - **Any internal sampler** — out of scope by specification. Sound comes only from hosted plugins.
 
-### Licence consequence (decision needed before selling)
+### Licence decision: open source under AGPLv3
 
-JUCE is AGPLv3 unless a JUCE commercial licence is held. The repository is public, so
-AGPLv3 is satisfied today. **Before distributing closed-source or paid binaries, a JUCE
-licence must be bought** (the free JUCE "Starter" tier covers small revenue; check the
-current EULA). The VST3 SDK (MIT) needs only its copyright notice retained —
+JUCE is AGPLv3 unless a JUCE commercial licence is held. **Decided (Dec 2026): Drum Insert is
+released as open source under AGPLv3** (`LICENSE.md`), using JUCE's AGPLv3 option. Every
+release must link to its exact source (the GitHub tag). Changing to closed-source or paid
+binaries later would require a JUCE commercial licence, and the permission of every
+contributor whose code is included. The VST3 SDK (MIT) needs only its copyright notice retained —
 see `THIRD_PARTY_NOTICES.md`.
 
 ## 2. Architecture decisions and the reasons for them

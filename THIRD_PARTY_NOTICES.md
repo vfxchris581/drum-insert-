@@ -4,6 +4,7 @@
 
 Copyright (c) Raw Material Software Limited.
 Licensed under the GNU Affero General Public License v3 or the JUCE commercial licence.
+Drum Insert uses JUCE under the **AGPLv3** option.
 https://github.com/juce-framework/JUCE — https://juce.com/legal/juce-9-licence/
 
 ## Steinberg VST 3 SDK (bundled within JUCE)
