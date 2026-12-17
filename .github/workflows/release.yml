@@ -71,7 +71,7 @@ jobs:
         run: |
           BUNDLE=$(find build/DrumInsert_artefacts -name "Drum Insert.vst3" -maxdepth 4 -type d | head -n 1)
           test -n "$BUNDLE"
-          echo "bundle=$(cygpath -w "$BUNDLE")" >> "$GITHUB_OUTPUT"
+          echo "bundle=$(cygpath -aw "$BUNDLE")" >> "$GITHUB_OUTPUT"
 
       - name: Sign plugin binaries
         if: env.HAS_SIGNING == 'true'
@@ -209,6 +209,7 @@ jobs:
           lipo -archs "$BUNDLE/Contents/MacOS/Drum Insert" | tee archs.txt
           grep -q arm64 archs.txt && grep -q x86_64 archs.txt
           packaging/macos/make_dmg.sh "$BUNDLE" "$VERSION" dist
+          ls -la dist/*.dmg
 
       - name: Install from DMG, validate installed plugin
         run: |

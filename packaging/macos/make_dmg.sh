@@ -74,7 +74,7 @@ fi
 productbuild --distribution "$WORK/distribution.xml" \
              --resources "$WORK/resources" \
              --package-path "$WORK" \
-             "${SIGN_PKG[@]}" \
+             ${SIGN_PKG[@]+"${SIGN_PKG[@]}"} \
              "$PKG"
 
 # 4. Notarize and staple the installer package.
@@ -102,4 +102,5 @@ if [ -n "${MACOS_SIGN_APP_IDENTITY:-}" ]; then
     fi
 fi
 
+test -f "$DMG" || { echo "DMG was not created"; exit 1; }
 echo "Created $DMG"
