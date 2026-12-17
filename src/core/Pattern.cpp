@@ -2,8 +2,28 @@
 
 #include <algorithm>
 
+#include <cstdio>
+#include <cstdlib>
+
 namespace di
 {
+
+juce::var exactDouble (double v)
+{
+    char buf[40];
+    std::snprintf (buf, sizeof (buf), "%.17g", v);
+    return juce::String (buf);
+}
+
+double readExactDouble (const juce::var& v, double fallback)
+{
+    if (v.isVoid())
+        return fallback;
+    if (v.isDouble() || v.isInt() || v.isInt64())
+        return (double) v;
+    const auto text = v.toString();
+    return text.isEmpty() ? fallback : std::strtod (text.toRawUTF8(), nullptr);
+}
 
 void Pattern::setLengthPpq (double newLength)
 {
@@ -48,13 +68,13 @@ size_t Pattern::lowerBound (double ppq) const noexcept
 juce::ValueTree Pattern::toValueTree() const
 {
     juce::ValueTree tree ("PATTERN");
-    tree.setProperty ("length", lengthPpq, nullptr);
+    tree.setProperty ("length", exactDouble (lengthPpq), nullptr);
 
     for (const auto& n : notes)
     {
         juce::ValueTree child ("NOTE");
-        child.setProperty ("start", n.startPpq, nullptr);
-        child.setProperty ("len", n.lengthPpq, nullptr);
+        child.setProperty ("start", exactDouble (n.startPpq), nullptr);
+        child.setProperty ("len", exactDouble (n.lengthPpq), nullptr);
         child.setProperty ("slot", n.slot, nullptr);
         child.setProperty ("note", n.note, nullptr);
         child.setProperty ("vel", n.velocity, nullptr);
@@ -71,7 +91,7 @@ Pattern Pattern::fromValueTree (const juce::ValueTree& tree)
     if (! tree.hasType ("PATTERN"))
         return p;
 
-    p.lengthPpq = std::clamp ((double) tree.getProperty ("length", 16.0), 0.25, 4096.0);
+    p.lengthPpq = std::clamp (readExactDouble (tree.getProperty ("length"), 16.0), 0.25, 4096.0);
 
     for (const auto& child : tree)
     {
@@ -79,8 +99,8 @@ Pattern Pattern::fromValueTree (const juce::ValueTree& tree)
             continue;
 
         PatternNote n;
-        n.startPpq = child.getProperty ("start", 0.0);
-        n.lengthPpq = child.getProperty ("len", 0.25);
+        n.startPpq = readExactDouble (child.getProperty ("start"), 0.0);
+        n.lengthPpq = readExactDouble (child.getProperty ("len"), 0.25);
         n.slot = child.getProperty ("slot", 0);
         n.note = child.getProperty ("note", 36);
         n.velocity = child.getProperty ("vel", 100);

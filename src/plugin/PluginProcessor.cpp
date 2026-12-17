@@ -28,6 +28,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout DrumInsertProcessor::makePar
     juce::AudioProcessorValueTreeState::ParameterLayout layout;
     InstrumentRack::addParameters (layout);
     GeneratorController::addParameters (layout);
+    HumanizeParameters::addParameters (layout);
     return layout;
 }
 
@@ -52,6 +53,7 @@ DrumInsertProcessor::DrumInsertProcessor()
     editorModel = std::make_unique<EditorModel> ([this] (const Pattern& p) { setPattern (p); });
     editorModel->publish();
     generator = std::make_unique<GeneratorController> (parameters, *editorModel, [this] { return getTransportBpm(); });
+    startTimer (40);
 
     for (auto& m : slotMidi)
         m.ensureSize (midiBytesPerSlot);
@@ -60,6 +62,7 @@ DrumInsertProcessor::DrumInsertProcessor()
 DrumInsertProcessor::~DrumInsertProcessor()
 {
     *alive = false;
+    stopTimer();
     generator.reset();
     windowManager->closeAll();
     rack.onLatencyChanged = nullptr;
@@ -279,6 +282,26 @@ void DrumInsertProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     }
 
     midiIn.clear();
+}
+
+//==============================================================================
+void DrumInsertProcessor::syncHumanize()
+{
+    editorModel->setPlaybackHumanize (HumanizeParameters::read (parameters), getTransportBpm());
+}
+
+void DrumInsertProcessor::bakeHumanizeIntoNotes()
+{
+    const auto settings = HumanizeParameters::read (parameters);
+    if (settings.amount <= 0.0)
+        return;
+
+    const auto bpm = getTransportBpm();
+    editorModel->perform ("Bake humanize", [&] (DrumDocument& d, DrumMap& m) { bakeHumanize (d, m, settings, bpm); });
+
+    if (auto* amount = parameters.getParameter ("hum_amount"))
+        amount->setValueNotifyingHost (0.0f);
+    syncHumanize();
 }
 
 //==============================================================================

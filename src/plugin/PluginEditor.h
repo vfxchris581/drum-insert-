@@ -5,6 +5,7 @@
 #include "../ui/SlotStrip.h"
 #include "../ui/DrumEditorPanel.h"
 #include "../ui/GeneratorPanel.h"
+#include "../ui/PerformancePanel.h"
 
 namespace di
 {
@@ -37,9 +38,10 @@ private:
     double scanProgress = 0.0;
     juce::ProgressBar scanProgressBar { scanProgress };
 
-    juce::TextButton rackTab { "Instruments" }, editorTab { "Drum Editor" }, generatorTab { "Generator" };
+    juce::TextButton rackTab { "Instruments" }, editorTab { "Drum Editor" }, generatorTab { "Generator" }, performanceTab { "Performance" };
     DrumEditorPanel editorPanel;
     GeneratorPanel generatorPanel;
+    PerformancePanel performancePanel;
     int currentPage = 0;
 
     juce::Viewport rackViewport;

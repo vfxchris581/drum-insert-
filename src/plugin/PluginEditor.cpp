@@ -11,7 +11,7 @@ namespace
 }
 
 DrumInsertEditor::DrumInsertEditor (DrumInsertProcessor& p)
-    : AudioProcessorEditor (p), processor (p), editorPanel (p), generatorPanel (p)
+    : AudioProcessorEditor (p), processor (p), editorPanel (p), generatorPanel (p), performancePanel (p)
 {
     setLookAndFeel (&lookAndFeel);
 
@@ -39,7 +39,7 @@ DrumInsertEditor::DrumInsertEditor (DrumInsertProcessor& p)
     for (int i = 0; i < DrumInsertProcessor::numSlots; ++i)
         rackContent.addAndMakeVisible (strips.add (new SlotStrip (processor, i)));
 
-    for (auto* tab : { &rackTab, &editorTab, &generatorTab })
+    for (auto* tab : { &rackTab, &editorTab, &generatorTab, &performanceTab })
     {
         tab->setRadioGroupId (2001);
         addAndMakeVisible (*tab);
@@ -47,8 +47,10 @@ DrumInsertEditor::DrumInsertEditor (DrumInsertProcessor& p)
     rackTab.onClick = [this] { showPage (0); };
     editorTab.onClick = [this] { showPage (1); };
     generatorTab.onClick = [this] { showPage (2); };
+    performanceTab.onClick = [this] { showPage (3); };
     addChildComponent (editorPanel);
     addChildComponent (generatorPanel);
+    addChildComponent (performancePanel);
 
     rackViewport.setViewedComponent (&rackContent, false);
     rackViewport.setScrollBarsShown (true, false);
@@ -105,6 +107,8 @@ void DrumInsertEditor::showPage (int page)
     rackTab.setToggleState (page == 0, juce::dontSendNotification);
     editorTab.setToggleState (page == 1, juce::dontSendNotification);
     generatorTab.setToggleState (page == 2, juce::dontSendNotification);
+    performanceTab.setToggleState (page == 3, juce::dontSendNotification);
+    performancePanel.setVisible (page == 3);
     rackViewport.setVisible (page == 0);
     editorPanel.setVisible (page == 1);
     generatorPanel.setVisible (page == 2);
@@ -222,15 +226,15 @@ void DrumInsertEditor::resized()
 
     auto header = r.removeFromTop (headerH).reduced (margin, 10);
     titleLabel.setBounds (header.removeFromLeft (165));
-    rackTab.setBounds (header.removeFromLeft (110));
-    header.removeFromLeft (4);
-    editorTab.setBounds (header.removeFromLeft (110));
-    header.removeFromLeft (4);
-    generatorTab.setBounds (header.removeFromLeft (110));
-    header.removeFromLeft (18);
-    scanButton.setBounds (header.removeFromLeft (120));
+    for (auto* tab : { &rackTab, &editorTab, &generatorTab, &performanceTab })
+    {
+        tab->setBounds (header.removeFromLeft (108));
+        header.removeFromLeft (4);
+    }
+    header.removeFromLeft (12);
+    scanButton.setBounds (header.removeFromLeft (112));
     header.removeFromLeft (10);
-    transportLabel.setBounds (header.removeFromRight (220));
+    transportLabel.setBounds (header.removeFromRight (160));
 
     if (scanProgressBar.isVisible())
     {
@@ -250,6 +254,7 @@ void DrumInsertEditor::resized()
 
     editorPanel.setBounds (r);
     generatorPanel.setBounds (r);
+    performancePanel.setBounds (r);
     rackViewport.setBounds (r.reduced (margin, margin));
     const auto width = rackViewport.getMaximumVisibleWidth();
     const auto stripH = SlotStrip::preferredHeight;

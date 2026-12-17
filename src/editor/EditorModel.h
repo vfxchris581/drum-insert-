@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../core/DrumDocument.h"
+#include "../core/Humanizer.h"
 #include <juce_data_structures/juce_data_structures.h>
 #include <juce_events/juce_events.h>
 
@@ -68,6 +69,12 @@ public:
     /** Recompiles and republishes (e.g. after the engine was re-created). */
     void publish();
 
+    /** Humanization applied at playback (the stored notes stay as edited). Republishes
+        only when something changed. Any thread except the audio thread. */
+    void setPlaybackHumanize (const HumanizeSettings&, double bpm);
+    HumanizeSettings getPlaybackHumanize() const;
+    double getPlaybackBpm() const;
+
     static constexpr int maxUndoSteps = 300;
 
 private:
@@ -79,6 +86,8 @@ private:
     mutable juce::CriticalSection lock;
     DrumDocument document;
     DrumMap map;
+    HumanizeSettings humanize;          // amount 0 by default: exact grid playback
+    double playbackBpm = 120.0;
     juce::UndoManager undoManager { 0, maxUndoSteps };
     NoteIds selection;
     edit::Clipboard clipboard;

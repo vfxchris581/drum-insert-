@@ -16,6 +16,10 @@ juce::StringArray metalStyleNames();
 
 enum class GrooveFeel { automatic = 0, normal, halfTime, doubleTime };
 enum class CymbalChoice { automatic = 0, hiHat, ride, china, crash };
+enum class DoubleBassMode { automatic = 0, continuous, bursts, gallops };
+enum class KickSubdivision { automatic = 0, sixteenths, sixteenthTriplets, eighths, thirtySecondBursts };
+enum class RidePattern { automatic = 0, quarters, eighths, sixteenths, bellOffBeats, bellAndBow };
+enum class CrashPlacement { phraseStarts = 0, everyBar, everyTwoBars, sectionChanges, off };
 
 /** Kinds of bar the generator can play. */
 enum class BarType
@@ -52,6 +56,29 @@ struct GeneratorSettings
     double cymbalActivity = 0.5; // cymbal density and accents
     double accents = 0.6;        // dynamic range of velocities
     double variation = 0.5;      // how much bars within a phrase differ
+
+    // --- Double bass section (kick part only) ------------------------------------------------
+    DoubleBassMode doubleBassMode = DoubleBassMode::automatic;
+    KickSubdivision kickSubdivision = KickSubdivision::automatic;
+    int burstLength = 4;         // notes per double bass burst (2..12)
+    double kickDensity = 0.5;    // single-pedal kick density in grooves
+    double kickVelocity = 0.75;  // overall kick level
+    double kickAccents = 0.5;    // accent on pulses vs. in-between notes
+
+    // --- Snare section ----------------------------------------------------------------------
+    double snareDensity = 0.3;   // extra snare hits around the backbeat
+    double rolls = 0.2;          // drags / short 32nd rolls into backbeats
+    double flams = 0.15;         // flams on accented backbeats
+    double snareVelocity = 0.75;
+    double snareAccents = 0.5;
+
+    // --- Cymbal section ---------------------------------------------------------------------
+    RidePattern ridePattern = RidePattern::automatic;
+    CrashPlacement crashPlacement = CrashPlacement::phraseStarts;
+    double china = 0.35;         // china accents
+    double splash = 0.15;        // splash accents
+    double openHats = 0.4;       // open hi-hat barks before backbeats
+    bool transitions = true;     // crash when the groove changes section
 };
 
 struct GeneratedHit

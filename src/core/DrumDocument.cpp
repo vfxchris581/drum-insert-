@@ -144,7 +144,7 @@ Pattern DrumDocument::compile (const DrumMap& map) const
 juce::ValueTree DrumDocument::toValueTree() const
 {
     juce::ValueTree tree ("DRUMDOC");
-    tree.setProperty ("length", lengthPpq, nullptr);
+    tree.setProperty ("length", exactDouble (lengthPpq), nullptr);
     tree.setProperty ("num", numerator, nullptr);
     tree.setProperty ("den", denominator, nullptr);
     tree.setProperty ("nextId", nextId, nullptr);
@@ -154,8 +154,8 @@ juce::ValueTree DrumDocument::toValueTree() const
         juce::ValueTree nt ("N");
         nt.setProperty ("id", n.id, nullptr);
         nt.setProperty ("lane", n.lane, nullptr);
-        nt.setProperty ("s", n.start, nullptr);
-        nt.setProperty ("l", n.length, nullptr);
+        nt.setProperty ("s", exactDouble (n.start), nullptr);
+        nt.setProperty ("l", exactDouble (n.length), nullptr);
         nt.setProperty ("v", n.velocity, nullptr);
         tree.appendChild (nt, nullptr);
     }
@@ -173,7 +173,7 @@ DrumDocument DrumDocument::fromValueTree (const juce::ValueTree& tree)
     d.numerator = juce::jlimit (1, 32, (int) tree.getProperty ("num", 4));
     const int den = tree.getProperty ("den", 4);
     d.denominator = std::find (std::begin (validDenominators), std::end (validDenominators), den) != std::end (validDenominators) ? den : 4;
-    d.lengthPpq = juce::jlimit (0.25, maxLoopLength, (double) tree.getProperty ("length", 16.0));
+    d.lengthPpq = juce::jlimit (0.25, maxLoopLength, readExactDouble (tree.getProperty ("length"), 16.0));
 
     int maxId = 0;
     for (const auto& nt : tree)
@@ -184,8 +184,8 @@ DrumDocument DrumDocument::fromValueTree (const juce::ValueTree& tree)
         DrumNote n;
         n.id = nt.getProperty ("id", 0);
         n.lane = nt.getProperty ("lane", 0);
-        n.start = nt.getProperty ("s", 0.0);
-        n.length = nt.getProperty ("l", 0.25);
+        n.start = readExactDouble (nt.getProperty ("s"), 0.0);
+        n.length = readExactDouble (nt.getProperty ("l"), 0.25);
         n.velocity = nt.getProperty ("v", 100);
 
         if (n.id <= 0 || d.find (n.id) != nullptr)

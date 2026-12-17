@@ -59,11 +59,36 @@ void EditorModel::publish()
     Pattern compiled;
     {
         const juce::ScopedLock sl (lock);
-        compiled = document.compile (map);
+        compiled = compileHumanized (document, map, humanize, playbackBpm);
     }
 
     if (publisher)
         publisher (compiled);
+}
+
+void EditorModel::setPlaybackHumanize (const HumanizeSettings& h, double bpm)
+{
+    {
+        const juce::ScopedLock sl (lock);
+        const bool bpmMatters = h.amount > 0.0 && std::abs (bpm - playbackBpm) > playbackBpm * 0.005;
+        if (h == humanize && ! bpmMatters)
+            return;
+        humanize = h;
+        if (bpm > 0.0) playbackBpm = bpm;
+    }
+    publish();
+}
+
+HumanizeSettings EditorModel::getPlaybackHumanize() const
+{
+    const juce::ScopedLock sl (lock);
+    return humanize;
+}
+
+double EditorModel::getPlaybackBpm() const
+{
+    const juce::ScopedLock sl (lock);
+    return playbackBpm;
 }
 
 void EditorModel::perform (const juce::String& name, const std::function<void (DrumDocument&, DrumMap&)>& change)

@@ -25,6 +25,7 @@ set(DRUM_INSERT_CORE_SOURCES
     src/core/DrumMap.cpp
     src/core/DrumDocument.cpp
     src/core/InstrumentMap.cpp
+    src/core/Humanizer.cpp
     src/editor/EditorModel.cpp
     src/generator/GrooveGenerator.cpp
     src/generator/GeneratorController.cpp
@@ -33,11 +34,13 @@ set(DRUM_INSERT_CORE_SOURCES
     src/host/InstrumentSlot.cpp
     src/host/InstrumentRack.cpp
     src/plugin/PluginProcessor.cpp
+    src/plugin/HumanizeParameters.cpp
     src/plugin/PluginEditor.cpp
     src/ui/SlotStrip.cpp
     src/ui/DrumGridComponent.cpp
     src/ui/DrumEditorPanel.cpp
     src/ui/GeneratorPanel.cpp
+    src/ui/PerformancePanel.cpp
     src/ui/PluginWindowManager.cpp
     src/ui/LookAndFeel.cpp)
 

@@ -26,8 +26,8 @@ a phase is only "done" when it has working code **and** automated tests.
 | 3 | Real-time MIDI routing + audio return | ✅ Done and tested |
 | 4 | MIDI drum editor (drum grid / step sequencer, piano roll, velocity, drum maps) + automatic instrument note maps | ✅ Done and tested |
 | 5 | Metal drum generator (14 styles, knob panel, live regeneration) | ✅ Done and tested |
-| 6 | Humanisation, dedicated double bass / snare / cymbal control sections | ⏳ Next |
-| 7 | Presets, MIDI export/drag-and-drop, drum maps, multi-out mapping | ⏳ (project save/restore of the rack is already done) |
+| 6 | Humanization, dedicated double bass / snare / cymbal sections, live modification | ✅ Done and tested |
+| 7 | Presets, MIDI export/drag-and-drop, pattern library, multi-out mapping | ⏳ Next (project save/restore is already done) |
 | 8 | Performance work + DAW compatibility matrix | ⏳ |
 | 9 | Windows installer, macOS DMG, signing/notarisation | ⏳ |
 
@@ -76,6 +76,22 @@ a phase is only "done" when it has working code **and** automated tests.
 - Generate into the whole loop or chosen bars, or make a new variation of only the kick,
   snare, cymbals or toms/fills. Everything lands in the Drum Editor, so it is all editable,
   and it plays through each instrument's own note map.
+- **Performance page, with dedicated sections**:
+  - *Double bass / kick*: mode (continuous, bursts, gallops), subdivision (8ths, 16ths,
+    16th triplets, 32nd bursts), burst length, density, velocity, accents, foot balance.
+  - *Snare*: density, ghost notes, rolls/drags, flams, velocity, accents.
+  - *Cymbals*: main cymbal, ride pattern (quarters, 8ths, 16ths, bell on the off-beats,
+    bell + bow), crash placement (phrase starts, every bar, every 2 bars, section changes,
+    off), china, splash, open hats, crash on section changes.
+  Each section has its own "new variation" button that keeps the other parts.
+- **Humanization is applied live at playback.** The notes in the editor stay on the grid,
+  and turning a knob changes what you hear immediately. Kick, snare, toms and cymbals each
+  have their own timing, velocity variation and push/lay-back settings. There are also
+  foot and hand balance (lead limb stronger in runs), slow timing drift (rushing/dragging
+  instead of random jitter), phrase dynamics and natural on-beat cymbal accents. Musical
+  limits always hold: no hit moves past its neighbour (at most 35% of the gap, at most
+  25 ms), ghost notes stay ghost notes, accents stay accents, and the loop downbeat is never
+  pulled early. "Bake humanize into notes" makes it permanent (undoable).
 - **Audio return**: per-slot level/pan, main stereo mix and 8 optional stereo outputs,
   plugin latency reported to the DAW, and slots time-aligned (latency compensation).
 - **Project save/restore**: hosted instruments, their full internal state, routing and the
@@ -105,7 +121,7 @@ at strictness 5, and uploads the zipped VST3 as a build artifact.
 
 ## Tests
 
-`DrumInsertTests` runs 2,600+ checks, including:
+`DrumInsertTests` runs 3,000+ checks, including:
 
 - the MIDI scheduler at 44.1 / 48 / 88.2 / 96 / 192 kHz and 32 to 1000-sample blocks, tempo
   changes, loops, locates, and a randomised stress run that checks no note is ever stuck or doubled;
@@ -128,6 +144,11 @@ at strictness 5, and uploads the zipped VST3 as a build artifact.
   half-time snare placement; skank-beat structure; phrase fills and crashes; bars that vary;
   part-only and bar-range regeneration leaving everything else untouched; live knob gestures
   as single undo steps; project restore never regenerating over saved notes.
+
+- humanization limits (timing bounds, lane order, ghost/accent preservation, downbeat),
+  foot balance, drift smoothness, push/lay-back accuracy to 0.01 ms through the plugin,
+  baking = exactly what was heard; every section control's effect on the generated part;
+  projects reloading bit-for-bit.
 
 **Which instruments report their note names is up to each instrument's maker.** It is not
 known yet whether Superior Drummer 3, SSD5, EZdrummer 3, RS Drums or Kontakt do. That is

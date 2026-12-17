@@ -5,6 +5,7 @@
 #include "../core/Retirement.h"
 #include "../editor/EditorModel.h"
 #include "../generator/GeneratorController.h"
+#include "HumanizeParameters.h"
 #include "../host/InstrumentRack.h"
 #include "../host/PluginScanManager.h"
 #include "../host/InstrumentRecognizer.h"
@@ -14,7 +15,8 @@ namespace di
 
 class PluginWindowManager;
 
-class DrumInsertProcessor final : public juce::AudioProcessor
+class DrumInsertProcessor final : public juce::AudioProcessor,
+                                  private juce::Timer
 {
 public:
     DrumInsertProcessor();
@@ -53,6 +55,12 @@ public:
     PluginWindowManager& getWindowManager() noexcept { return *windowManager; }
     EditorModel& getEditorModel() noexcept { return *editorModel; }
     GeneratorController& getGenerator() noexcept { return *generator; }
+
+    /** Pushes the humanize controls to playback now (normally done on a timer). */
+    void syncHumanize();
+    /** Writes the current humanization into the notes (undoable) and sets Humanize to 0 so it
+        is not applied twice. */
+    void bakeHumanizeIntoNotes();
     double getTransportBpm() const noexcept { return transportBpm.load (std::memory_order_relaxed); }
 
     // --- instruments and their note maps ------------------------------------------------
@@ -94,6 +102,7 @@ public:
     static constexpr int numSlots = InstrumentRack::numSlots;
 
 private:
+    void timerCallback() override { syncHumanize(); }
     static BusesProperties makeBuses();
     static juce::AudioProcessorValueTreeState::ParameterLayout makeParameters();
 

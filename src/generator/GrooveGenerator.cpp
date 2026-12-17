@@ -229,6 +229,18 @@ int velocity (Rng& r, const GeneratorSettings& s, int base, double strength)
     return juce::jlimit (1, 127, (int) std::lround (v));
 }
 
+int kickVelocity (Rng& r, const GeneratorSettings& s, int base, double strength)
+{
+    return velocity (r, s, base + (int) std::lround ((s.kickVelocity - 0.75) * 60.0), strength * (0.4 + 1.2 * s.kickAccents));
+}
+
+int snareVelocity (Rng& r, const GeneratorSettings& s, int base, double strength)
+{
+    // Ghost notes keep their level; the knob moves the main hits.
+    const auto shift = base < 60 ? 0 : (int) std::lround ((s.snareVelocity - 0.75) * 60.0);
+    return velocity (r, s, base + shift, strength * (0.4 + 1.2 * s.snareAccents));
+}
+
 void add (BarContext& c, DrumRole role, double posInBar, int vel, double length = 0.25)
 {
     if ((partOf (role) & c.partsMask) == 0 || posInBar < -1.0e-9 || posInBar >= c.m.barLength - 1.0e-9)
@@ -344,23 +356,66 @@ void generateKick (BarContext& c, Rng& r)
     auto kickAt = [&] (double pos, double strength)
     {
         if (! inFill (c, pos) || isDoubleBass (t) || isBlast (t))
-            add (c, DrumRole::kick, pos, velocity (r, s, 108, strength), m.step);
+            add (c, DrumRole::kick, pos, kickVelocity (r, s, 108, strength), m.step);
     };
 
     // Continuous double bass with alternating feet (leading foot slightly stronger).
     auto doubleBassRun = [&] (int fromStep, int toStep, bool triplets)
     {
-        if (triplets)
+        if (s.kickSubdivision == KickSubdivision::sixteenthTriplets) triplets = true;
+        if (s.kickSubdivision == KickSubdivision::sixteenths)        triplets = false;
+
+        if (triplets && m.den <= 4)
         {
             const double t16 = 1.0 / 6.0;  // 16th-note triplets
             int k = 0;
             for (double p = fromStep * m.step; p < toStep * m.step - 1.0e-9; p += t16, ++k)
-                add (c, DrumRole::kick, p, velocity (r, s, 104, k % 2 == 0 ? 0.35 : -0.15), t16);
+                add (c, DrumRole::kick, p, kickVelocity (r, s, 104, k % 2 == 0 ? 0.35 : -0.15), t16);
             return;
         }
-        for (int i = fromStep; i < toStep; ++i)
-            add (c, DrumRole::kick, i * m.step, velocity (r, s, 104, contains (m.groups, i) ? 0.5 : (i % 2 == 0 ? 0.2 : -0.2)), m.step);
+        const int stride = s.kickSubdivision == KickSubdivision::eighths ? 2 : 1;
+        for (int i = fromStep; i < toStep; i += stride)
+            add (c, DrumRole::kick, i * m.step, kickVelocity (r, s, 104, contains (m.groups, i) ? 0.5 : (i % 2 == 0 ? 0.2 : -0.2)), m.step);
     };
+
+    // A burst of `burstLength` notes ending right before `endStep` (32nds when asked).
+    auto burstBefore = [&] (int endStep)
+    {
+        const auto n = juce::jlimit (2, 12, s.burstLength);
+        const auto len = s.kickSubdivision == KickSubdivision::thirtySecondBursts ? m.step * 0.5
+                         : (s.kickSubdivision == KickSubdivision::sixteenthTriplets ? 1.0 / 6.0 : m.step);
+        const auto end = endStep * m.step;
+        for (int k = 0; k < n; ++k)
+        {
+            const auto p = end - (n - k) * len;
+            if (p >= -1.0e-9 && ! inFill (c, p))
+                add (c, DrumRole::kick, juce::jmax (0.0, p), kickVelocity (r, s, 100, k == 0 ? 0.3 : -0.1), len);
+        }
+    };
+
+    auto gallopBar = [&]
+    {
+        // Per beat: "x . x x" (8th + two 16ths) or the reverse gallop "x x . x".
+        const bool reverse = Rng (s.seed, sKick, c.phrase, 3).chance (0.35);
+        for (size_t g = 0; g < m.groups.size(); ++g)
+        {
+            const int g0 = m.groups[g];
+            const int len = m.groupLengths[g];
+            if (len >= 4)
+            {
+                const int pat[] = { 0, reverse ? 1 : 2, 3 };
+                for (int k = 0; k < 3; ++k)
+                    add (c, DrumRole::kick, (g0 + pat[k]) * m.step, kickVelocity (r, s, 106, k == 0 ? 0.6 : -0.1), m.step);
+            }
+            else
+            {
+                for (int k = 0; k < len; ++k)
+                    add (c, DrumRole::kick, (g0 + k) * m.step, kickVelocity (r, s, 104, k == 0 ? 0.5 : -0.1), m.step);
+            }
+        }
+    };
+
+    const auto densityScale = 0.4 + 1.2 * s.kickDensity;
 
     switch (t)
     {
@@ -378,7 +433,7 @@ void generateKick (BarContext& c, Rng& r)
             // Pickups: an 8th before the backbeat, a 16th before the downbeat.
             if (t == BarType::backbeat)
                 for (auto b : bb)
-                    if (r.chance (0.15 + 0.5 * s.complexity)) kickAt ((b - 2) * m.step, -0.1);
+                    if (r.chance ((0.15 + 0.5 * s.complexity) * densityScale)) kickAt ((b - 2) * m.step, -0.1);
             if (t == BarType::backbeat && r.chance (0.3 * s.complexity))
                 kickAt ((m.steps - 1) * m.step, -0.3);
             break;
@@ -386,45 +441,34 @@ void generateKick (BarContext& c, Rng& r)
 
         case BarType::backbeatDoubleBass:
         {
-            const bool triplets = (s.style == MetalStyle::power || s.style == MetalStyle::melodicDeath || s.style == MetalStyle::death)
-                                  && m.den <= 4 && bpm <= 190.0 && Rng (s.seed, sKick, c.phrase, 99).chance (0.25);
-            if (s.doubleBass >= 0.45 || s.intensity > 0.75)
+            const bool autoTriplets = (s.style == MetalStyle::power || s.style == MetalStyle::melodicDeath || s.style == MetalStyle::death)
+                                      && m.den <= 4 && bpm <= 190.0 && Rng (s.seed, sKick, c.phrase, 99).chance (0.25);
+            auto mode = s.doubleBassMode;
+            if (mode == DoubleBassMode::automatic)
+                mode = (s.doubleBass >= 0.45 || s.intensity > 0.75) ? DoubleBassMode::continuous : DoubleBassMode::bursts;
+
+            if (mode == DoubleBassMode::gallops)
             {
-                doubleBassRun (0, m.steps, triplets);
+                gallopBar();
+            }
+            else if (mode == DoubleBassMode::continuous)
+            {
+                doubleBassRun (0, m.steps, autoTriplets);
             }
             else
             {
-                // Bursts: double bass on the second half of the bar, groove before it.
-                const int half = m.groups[m.groups.size() / 2];
+                // Bursts into each backbeat and into the next bar, single kicks on the pulses.
                 kickAt (0.0, 0.8);
-                if (r.chance (0.5)) kickAt ((bb.front() - 2) * m.step, -0.1);
-                doubleBassRun (half, m.steps, triplets);
+                for (auto b : bb)
+                    burstBefore (b);
+                burstBefore (m.steps);
             }
             break;
         }
 
         case BarType::gallop:
-        {
-            // Per beat: "x . x x" (8th + two 16ths) or the reverse gallop "x x . x".
-            const bool reverse = Rng (s.seed, sKick, c.phrase, 3).chance (0.35);
-            for (size_t g = 0; g < m.groups.size(); ++g)
-            {
-                const int g0 = m.groups[g];
-                const int len = m.groupLengths[g];
-                if (len >= 4)
-                {
-                    const int pat[] = { 0, reverse ? 1 : 2, 3 };
-                    for (int k = 0; k < 3; ++k)
-                        add (c, DrumRole::kick, (g0 + pat[k]) * m.step, velocity (r, s, 106, k == 0 ? 0.6 : -0.1), m.step);
-                }
-                else
-                {
-                    for (int k = 0; k < len; ++k)
-                        add (c, DrumRole::kick, (g0 + k) * m.step, velocity (r, s, 104, k == 0 ? 0.5 : -0.1), m.step);
-                }
-            }
+            gallopBar();
             break;
-        }
 
         case BarType::skank:
             for (auto g : m.groups) kickAt (g * m.step, 0.5);
@@ -435,18 +479,14 @@ void generateKick (BarContext& c, Rng& r)
         case BarType::syncopatedGroove:
         case BarType::breakdown:
         {
-            const auto density = (t == BarType::breakdown ? 0.25 : 0.2) + 0.35 * s.intensity + 0.15 * s.complexity;
+            const auto density = ((t == BarType::breakdown ? 0.25 : 0.2) + 0.35 * s.intensity + 0.15 * s.complexity) * densityScale;
             const auto motif = kickMotif (c, density, true);
             for (int i = 0; i < m.steps; ++i)
                 if (motif[(size_t) i]) kickAt (i * m.step, contains (m.groups, i) ? 0.6 : 0.0);
 
             // Double bass bursts inside grooves (e.g. before the snare) when the knob asks for it.
-            if (r.chance (s.doubleBass * 0.7))
-            {
-                const auto b = bb[(size_t) r.nextInt ((int) bb.size())];
-                const auto from = juce::jmax (0, b - (r.chance (0.5) ? 4 : 2));
-                for (int i = from; i < b; ++i) kickAt (i * m.step, -0.1);
-            }
+            if (s.doubleBassMode != DoubleBassMode::gallops && r.chance (s.doubleBass * 0.7))
+                burstBefore (bb[(size_t) r.nextInt ((int) bb.size())]);
 
             // Breakdown: drop a whole beat of silence for impact now and then.
             if (t == BarType::breakdown && r.chance (0.3 + 0.3 * s.variation) && m.groups.size() >= 3)
@@ -466,13 +506,13 @@ void generateKick (BarContext& c, Rng& r)
         case BarType::doomCrawl:
         {
             kickAt (0.0, 0.8);
-            const auto density = t == BarType::doomCrawl ? 0.08 + 0.12 * s.intensity : 0.15 + 0.25 * s.intensity;
+            const auto density = (t == BarType::doomCrawl ? 0.08 + 0.12 * s.intensity : 0.15 + 0.25 * s.intensity) * densityScale;
             const auto ht = halfTimeStep (m);
             for (int i = 1; i < m.steps; ++i)
                 if (i != ht && r.chance (density * (i % 2 == 0 ? 1.0 : 0.5)))
                     kickAt (i * m.step, -0.1);
             if (r.chance (s.doubleBass * 0.5))
-                for (int i = juce::jmax (1, ht - 3); i < ht; ++i) kickAt (i * m.step, -0.2);
+                burstBefore (ht);
             break;
         }
 
@@ -497,7 +537,7 @@ void generateKick (BarContext& c, Rng& r)
         {
             const bool eighths = bpm > 220.0 || s.intensity < 0.35;
             for (int i = 0; i < m.steps; i += eighths ? 4 : 2)
-                add (c, DrumRole::kick, i * m.step, velocity (r, s, 104, contains (m.groups, i) ? 0.4 : 0.0), m.step);
+                add (c, DrumRole::kick, i * m.step, kickVelocity (r, s, 104, contains (m.groups, i) ? 0.4 : 0.0), m.step);
             break;
         }
 
@@ -505,17 +545,18 @@ void generateKick (BarContext& c, Rng& r)
         {
             const int stride = (s.intensity > 0.8 && bpm <= 200.0) ? 1 : 2;
             for (int i = 0; i < m.steps; i += stride)
-                add (c, DrumRole::kick, i * m.step, velocity (r, s, 106, contains (m.groups, i) ? 0.4 : 0.0), m.step);
+                add (c, DrumRole::kick, i * m.step, kickVelocity (r, s, 106, contains (m.groups, i) ? 0.4 : 0.0), m.step);
             break;
         }
 
         case BarType::bombBlast:
             doubleBassRun (0, m.steps, false);
             break;
+        // (gallop handled above)
 
         case BarType::gravityBlast:
             for (auto g : m.groups)
-                add (c, DrumRole::kick, g * m.step, velocity (r, s, 108, 0.5), m.step);
+                add (c, DrumRole::kick, g * m.step, kickVelocity (r, s, 108, 0.5), m.step);
             break;
     }
 }
@@ -531,7 +572,7 @@ void generateSnare (BarContext& c, Rng& r)
     auto snareAt = [&] (double pos, int base, double strength, DrumRole role = DrumRole::snare)
     {
         if (! inFill (c, pos))
-            add (c, role, pos, velocity (r, s, base, strength), m.step);
+            add (c, role, pos, snareVelocity (r, s, base, strength), m.step);
     };
 
     switch (t)
@@ -591,7 +632,7 @@ void generateSnare (BarContext& c, Rng& r)
             int k = 0;
             for (double p = 0.0; p < m.barLength - 1.0e-9; p += stepLen, ++k)
                 if (! inFill (c, p))
-                    add (c, DrumRole::snare, p, velocity (r, s, 92, (k % (thirtySeconds ? 4 : 2)) == 0 ? 0.6 : -0.3), stepLen);
+                    add (c, DrumRole::snare, p, snareVelocity (r, s, 92, (k % (thirtySeconds ? 4 : 2)) == 0 ? 0.6 : -0.3), stepLen);
             break;
         }
     }
@@ -614,6 +655,43 @@ void generateSnare (BarContext& c, Rng& r)
     // A 16th pickup into a backbeat now and then (complexity).
     if (groovy && r.chance (0.25 * s.complexity) && ! bb.empty())
         snareAt ((bb.back() - 1) * m.step, 70, -0.2);
+
+    if (! groovy)
+        return;
+
+    const auto mainHits = (t == BarType::halfTimeGroove || t == BarType::breakdown || t == BarType::djentPolyrhythm || t == BarType::doomCrawl)
+                              ? std::vector<int> { halfTimeStep (m) } : bb;
+
+    // Extra snare hits on off-beat 8ths (snare density).
+    for (size_t g = 0; g < m.groups.size(); ++g)
+    {
+        const auto pos = m.groups[g] + juce::jmin (2, m.groupLengths[g] - 1);
+        if (! contains (mainHits, pos) && pos < m.steps && r.chance (s.snareDensity * 0.35))
+            snareAt (pos * m.step, 96, 0.0);
+    }
+
+    // Drag / short 32nd roll leading into a main hit.
+    if (r.chance (s.rolls * 0.5))
+    {
+        const auto target = mainHits[(size_t) r.nextInt ((int) mainHits.size())];
+        const auto t32 = m.step * 0.5;
+        const int n = r.range (2, 4);
+        for (int k = 0; k < n; ++k)
+        {
+            const auto p = target * m.step - (n - k) * t32;
+            if (p >= 0.0 && ! inFill (c, p))
+                add (c, DrumRole::snare, p, juce::jlimit (1, 127, 50 + k * 12), t32);
+        }
+    }
+
+    // Flams: a soft grace note a 64th-triplet before an accented main hit.
+    for (auto hit : mainHits)
+        if (r.chance (s.flams * 0.5))
+        {
+            const auto p = hit * m.step - 1.0 / 24.0;
+            if (p >= 0.0 && ! inFill (c, p))
+                add (c, DrumRole::snare, p, juce::jlimit (1, 127, (int) std::lround (45 + r.next() * 15)), 1.0 / 24.0);
+        }
 }
 
 void generateCymbals (BarContext& c, Rng& r)
@@ -634,6 +712,18 @@ void generateCymbals (BarContext& c, Rng& r)
     // Rate: quarters, 8ths or 16ths (16ths only make sense on closed hats).
     int stride = s.cymbalActivity < 0.33 ? 4 : (s.cymbalActivity < 0.72 ? 2 : 1);
     if (stride == 1 && cym != DrumRole::hihatClosed) stride = 2;
+
+    const bool explicitRide = cym == DrumRole::ride && s.ridePattern != RidePattern::automatic;
+    if (explicitRide)
+    {
+        switch (s.ridePattern)
+        {
+            case RidePattern::quarters:   stride = 4; break;
+            case RidePattern::eighths:    stride = 2; break;
+            case RidePattern::sixteenths: stride = 1; break;
+            default:                      stride = 2; break;
+        }
+    }
     if (t == BarType::doomCrawl) stride = juce::jmax (stride, 4);
     if (t == BarType::industrial && cym == DrumRole::hihatClosed) stride = s.cymbalActivity > 0.4 ? 1 : 2;
 
@@ -660,14 +750,17 @@ void generateCymbals (BarContext& c, Rng& r)
         for (int i = 0; i < m.steps; i += stride)
         {
             const bool onPulse = contains (m.groups, i);
-            cymAt (cym, i * m.step, cym == DrumRole::hihatClosed ? 96 : 104, onPulse ? 0.5 : (i % 2 == 0 ? 0.0 : -0.5));
+            auto role = cym;
+            if (explicitRide && s.ridePattern == RidePattern::bellOffBeats && ! onPulse)  role = DrumRole::rideBell;
+            if (explicitRide && s.ridePattern == RidePattern::bellAndBow && onPulse)      role = DrumRole::rideBell;
+            cymAt (role, i * m.step, cym == DrumRole::hihatClosed ? 96 : 104, onPulse ? 0.5 : (i % 2 == 0 ? 0.0 : -0.5));
         }
     }
 
     // Accents: open hat before backbeats, ride bell on off-beats, china stabs.
     if (cym == DrumRole::hihatClosed && ! isBlast (t))
         for (auto b : bb)
-            if (b >= 2 && r.chance (0.15 + 0.5 * s.complexity * s.cymbalActivity))
+            if (b >= 2 && r.chance (s.openHats * 0.8))
             {
                 const auto pos = (b - 2) * m.step;
                 c.out->erase (std::remove_if (c.out->begin(), c.out->end(), [&] (const GeneratedHit& h)
@@ -676,13 +769,19 @@ void generateCymbals (BarContext& c, Rng& r)
                 cymAt (DrumRole::hihatOpen, pos, 100, 0.2);
             }
 
-    if (cym == DrumRole::ride && ! isBlast (t) && r.chance (0.4 * s.complexity))
+    if (cym == DrumRole::ride && ! explicitRide && ! isBlast (t) && r.chance (0.4 * s.complexity))
         for (size_t g = 0; g < m.groups.size(); ++g)
             if (m.groupLengths[g] >= 4)
                 cymAt (DrumRole::rideBell, (m.groups[g] + m.groupLengths[g] / 2) * m.step, 100, 0.1);
 
-    if (cym != DrumRole::china && r.chance (0.35 * s.cymbalActivity * s.complexity))
+    if (cym != DrumRole::china && r.chance (s.china * 0.6))
         cymAt (DrumRole::china, m.groups[(size_t) r.nextInt ((int) m.groups.size())] * m.step, 112, 0.6);
+
+    if (r.chance (s.splash * 0.4))
+    {
+        const auto g = m.groups.size() - 1;
+        cymAt (DrumRole::splash, (m.groups[g] + juce::jmin (2, m.groupLengths[g] - 1)) * m.step, 108, 0.3);
+    }
 
     // Pedal hi-hat keeps time under ride/china grooves when the feet are free.
     if (cym != DrumRole::hihatClosed && ! isDoubleBass (t) && ! isBlast (t) && s.cymbalActivity > 0.45)
@@ -699,7 +798,8 @@ void generateCymbals (BarContext& c, Rng& r)
     }
 
     // Crash 2 / china on downbeats of high-energy sections.
-    if ((isBlast (t) || isDoubleBass (t)) && s.cymbalActivity > 0.6 && c.barInPhrase == 2 && r.chance (0.6))
+    if ((isBlast (t) || isDoubleBass (t)) && s.crashPlacement != CrashPlacement::off
+        && s.cymbalActivity > 0.6 && c.barInPhrase == 2 && r.chance (0.6))
         add (c, cym == DrumRole::crash1 ? DrumRole::crash2 : DrumRole::crash1, 0.0, velocity (r, s, 118, 0.6), m.step);
 }
 
@@ -734,7 +834,7 @@ void addBarVariation (BarContext& c, Rng& r)
         {
             removeAt (DrumCategory::cymbal, pos);
             removeAt (DrumCategory::hihat, pos);
-            add (c, r.chance (0.5) ? DrumRole::china : DrumRole::crash2, pos, velocity (r, s, 116, 0.5), m.step);
+            add (c, r.chance (0.3 + 0.6 * s.china) ? DrumRole::china : DrumRole::crash2, pos, velocity (r, s, 116, 0.5), m.step);
         }
     }
 
@@ -874,7 +974,9 @@ std::vector<BarPlan> GrooveGenerator::plan (const GeneratorSettings& settings, i
     const auto phraseBars = juce::jlimit (1, 16, s.phraseBars);
     const auto weights = adjustedWeights (s);
 
-    for (int b = firstBar; b < firstBar + numBars; ++b)
+    // Plan one bar earlier than asked so "did the section change?" is known for the first bar.
+    auto prevType = BarType::backbeat;
+    for (int b = juce::jmax (0, firstBar - 1); b < firstBar + numBars; ++b)
     {
         const int phrase = b / phraseBars;
         const int inPhrase = b % phraseBars;
@@ -894,7 +996,18 @@ std::vector<BarPlan> GrooveGenerator::plan (const GeneratorSettings& settings, i
 
         BarPlan p;
         p.type = inPhrase < (phraseBars + 1) / 2 ? primary : secondary;
-        p.crashOnOne = inPhrase == 0;
+
+        switch (s.crashPlacement)
+        {
+            case CrashPlacement::phraseStarts:   p.crashOnOne = inPhrase == 0; break;
+            case CrashPlacement::everyBar:       p.crashOnOne = true; break;
+            case CrashPlacement::everyTwoBars:   p.crashOnOne = b % 2 == 0; break;
+            case CrashPlacement::sectionChanges: p.crashOnOne = b == 0 || prevType != p.type; break;
+            case CrashPlacement::off:            p.crashOnOne = false; break;
+        }
+        if (s.transitions && s.crashPlacement != CrashPlacement::off && b > 0 && prevType != p.type)
+            p.crashOnOne = true;
+        prevType = p.type;
 
         if (inPhrase == phraseBars - 1 && s.fills > 0.02)
         {
@@ -909,7 +1022,8 @@ std::vector<BarPlan> GrooveGenerator::plan (const GeneratorSettings& settings, i
             }
         }
 
-        plans.push_back (p);
+        if (b >= firstBar)
+            plans.push_back (p);
     }
 
     return plans;

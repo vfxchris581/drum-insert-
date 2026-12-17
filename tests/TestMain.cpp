@@ -59,6 +59,14 @@ static int renderScreenshot (const juce::File& out)
     juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
     ok = snapshot (*editor, out.getSiblingFile (out.getFileNameWithoutExtension() + "-generator.png")) && ok;
 
+    if (auto* amount = proc.getParameters().getParameter ("hum_amount"))
+        amount->setValueNotifyingHost (0.6f);
+    for (auto* child : editor->getChildren())
+        if (auto* b = dynamic_cast<juce::TextButton*> (child); b != nullptr && b->getButtonText() == "Performance")
+            b->triggerClick();
+    juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
+    ok = snapshot (*editor, out.getSiblingFile (out.getFileNameWithoutExtension() + "-performance.png")) && ok;
+
     editor.reset();
     proc.releaseResources();
     mapsDir.getFile().deleteRecursively();

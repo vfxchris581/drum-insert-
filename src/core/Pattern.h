@@ -6,6 +6,10 @@
 namespace di
 {
 
+/** Doubles written so they read back bit-for-bit (17 significant digits). */
+juce::var exactDouble (double);
+double readExactDouble (const juce::var&, double fallback);
+
 /** One note of the drum performance. Times are in quarter notes (PPQ) from the loop start. */
 struct PatternNote
 {
