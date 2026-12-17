@@ -29,7 +29,7 @@ a phase is only "done" when it has working code **and** automated tests.
 | 6 | Humanization, dedicated double bass / snare / cymbal sections, live modification | ✅ Done and tested |
 | 7 | Library (grooves, presets, drum maps), MIDI export / import / drag-and-drop, multi-output routing | ✅ Done and tested |
 | 8 | Performance, real-time safety, diagnostics, DAW compatibility matrix | ✅ Done and tested (real-DAW checks are manual, see [`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md)) |
-| 9 | Windows installer, macOS DMG, signing/notarisation | ⏳ Next |
+| 9 | Windows installer, macOS DMG, signing/notarisation | ✅ Done. Installers are built, installed and validated in CI; see [`docs/RELEASING.md`](docs/RELEASING.md) |
 
 ### What works today
 
@@ -116,6 +116,20 @@ a phase is only "done" when it has working code **and** automated tests.
 - **Project save/restore**: hosted instruments, their full internal state, routing and the
   pattern. An instrument that is missing when a project is reopened keeps its saved data and
   writes it back unchanged, so opening the project on a machine without it doesn't destroy anything.
+
+## Installing
+
+Download the installer for your system from the
+[Releases page](https://github.com/vfxchris581/drum-insert-/releases):
+
+- **Windows 10/11 (64-bit):** `DrumInsert-<version>-Windows-x64-Setup.exe`. It installs to
+  `C:\Program Files\Common Files\VST3`. An uninstaller is under Settings › Apps.
+- **macOS 11+ (Apple Silicon and Intel):** `DrumInsert-<version>-macOS.dmg`. Open it and run
+  `Install Drum Insert.pkg`. It installs to `/Library/Audio/Plug-Ins/VST3`.
+
+Until the builds are signed with paid certificates, Windows SmartScreen and macOS Gatekeeper
+warn before the first install. Windows: *More info › Run anyway*. macOS: *System Settings ›
+Privacy & Security › Open Anyway*. How to add signing is in [`docs/RELEASING.md`](docs/RELEASING.md).
 
 ## Building
 
