@@ -11,6 +11,7 @@
 #include "../host/InstrumentRack.h"
 #include "../host/PluginScanManager.h"
 #include "../host/InstrumentRecognizer.h"
+#include "Diagnostics.h"
 
 namespace di
 {
@@ -124,10 +125,18 @@ public:
     bool isTransportPlaying() const noexcept { return transportPlaying.load (std::memory_order_relaxed); }
     double getTransportPpq() const noexcept { return transportPpq.load (std::memory_order_relaxed); }
 
+    // --- Diagnostics (Phase 8) -----------------------------------------------------------
+    const CpuMeter& getCpuMeter() const noexcept { return cpuMeter; }
+    void resetDiagnostics() noexcept { cpuMeter.reset(); nonFiniteBlocks = 0; }
+    /** Blocks where a hosted instrument produced NaN/Inf; the output was muted for that block. */
+    long long getNonFiniteBlocks() const noexcept { return nonFiniteBlocks.load(); }
+    /** Plain-text report for support: host, audio setup, instruments, load and recent log. */
+    juce::String getDiagnosticReport() const;
+
     static constexpr int numSlots = InstrumentRack::numSlots;
 
 private:
-    void timerCallback() override { syncHumanize(); }
+    void timerCallback() override;
     static BusesProperties makeBuses();
     static juce::AudioProcessorValueTreeState::ParameterLayout makeParameters();
 
@@ -165,6 +174,16 @@ private:
     std::array<std::atomic<int>, (size_t) numSlots> midiActivity {};
     std::atomic<bool> transportPlaying { false };
     std::atomic<double> transportPpq { 0.0 };
+
+    CpuMeter cpuMeter;
+    std::atomic<long long> nonFiniteBlocks { 0 };
+    std::atomic<int> preparedBlockSize { 0 };
+    std::atomic<double> preparedSampleRate { 0.0 };
+    // message thread: what was last written to the session log
+    double loggedSampleRate = 0.0;
+    int loggedBlockSize = 0;
+    long long loggedOverBudget = 0, loggedNonFinite = 0;
+    juce::uint32 lastLoadLogMs = 0;
 
     std::shared_ptr<bool> alive = std::make_shared<bool> (true);
 

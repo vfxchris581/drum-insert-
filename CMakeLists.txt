@@ -37,6 +37,7 @@ set(DRUM_INSERT_CORE_SOURCES
     src/host/InstrumentRack.cpp
     src/plugin/PluginProcessor.cpp
     src/plugin/HumanizeParameters.cpp
+    src/plugin/Diagnostics.cpp
     src/plugin/PluginEditor.cpp
     src/ui/SlotStrip.cpp
     src/ui/DrumGridComponent.cpp

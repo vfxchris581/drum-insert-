@@ -36,6 +36,10 @@ DrumInsertEditor::DrumInsertEditor (DrumInsertProcessor& p)
     transportLabel.setColour (juce::Label::textColourId, colours::textDim);
     addAndMakeVisible (transportLabel);
 
+    loadButton.setTooltip ("Audio load of Drum Insert and its instruments. Click for diagnostics and a report you can copy.");
+    loadButton.onClick = [this] { showDiagnostics(); };
+    addAndMakeVisible (loadButton);
+
     for (int i = 0; i < DrumInsertProcessor::numSlots; ++i)
         rackContent.addAndMakeVisible (strips.add (new SlotStrip (processor, i)));
 
@@ -161,6 +165,16 @@ void DrumInsertEditor::timerCallback()
         resized();
     }
 
+    {
+        const auto& cpu = processor.getCpuMeter();
+        const auto load = cpu.getAverage() * 100.0;
+        const auto overloads = cpu.getOverBudgetBlocks() + processor.getNonFiniteBlocks();
+        loadButton.setButtonText ("Load " + juce::String (juce::roundToInt (load)) + "%"
+                                  + (overloads > 0 ? "  !" + juce::String (overloads) : juce::String()));
+        loadButton.setColour (juce::TextButton::textColourOffId,
+                              overloads > 0 || load > 70.0 ? juce::Colours::orange : colours::textDim);
+    }
+
     const auto ppq = processor.getTransportPpq();
     transportLabel.setText (processor.isTransportPlaying()
                                 ? juce::String ("Playing  |  beat ") + juce::String (ppq, 2)
@@ -243,6 +257,73 @@ void DrumInsertEditor::filesDropped (const juce::StringArray& files, int, int)
     }
 }
 
+namespace
+{
+    class DiagnosticsView final : public juce::Component, private juce::Timer
+    {
+    public:
+        explicit DiagnosticsView (DrumInsertProcessor& p) : processor (p)
+        {
+            text.setMultiLine (true);
+            text.setReadOnly (true);
+            text.setFont (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 13.0f, juce::Font::plain));
+            addAndMakeVisible (text);
+
+            copyButton.onClick = [this]
+            {
+                juce::SystemClipboard::copyTextToClipboard (processor.getDiagnosticReport());
+                copyButton.setButtonText ("Copied");
+            };
+            resetButton.onClick = [this] { processor.resetDiagnostics(); refresh(); };
+            logButton.onClick = [] { DiagnosticsLog::getFile().revealToUser(); };
+            for (auto* b : { &copyButton, &resetButton, &logButton })
+                addAndMakeVisible (*b);
+
+            refresh();
+            startTimer (1000);
+            setSize (640, 460);
+        }
+
+        void resized() override
+        {
+            auto r = getLocalBounds().reduced (10);
+            auto buttons = r.removeFromBottom (30);
+            copyButton.setBounds (buttons.removeFromLeft (150));
+            buttons.removeFromLeft (8);
+            resetButton.setBounds (buttons.removeFromLeft (130));
+            buttons.removeFromLeft (8);
+            logButton.setBounds (buttons.removeFromLeft (150));
+            r.removeFromBottom (8);
+            text.setBounds (r);
+        }
+
+    private:
+        void timerCallback() override { refresh(); }
+        void refresh()
+        {
+            const auto scroll = text.getCaretPosition();
+            text.setText (processor.getDiagnosticReport(), false);
+            text.setCaretPosition (scroll);
+        }
+
+        DrumInsertProcessor& processor;
+        juce::TextEditor text;
+        juce::TextButton copyButton { "Copy report" }, resetButton { "Reset counters" }, logButton { "Show log file" };
+    };
+}
+
+void DrumInsertEditor::showDiagnostics()
+{
+    juce::DialogWindow::LaunchOptions options;
+    options.content.setOwned (new DiagnosticsView (processor));
+    options.dialogTitle = "Drum Insert diagnostics";
+    options.dialogBackgroundColour = colours::background;
+    options.componentToCentreAround = this;
+    options.useNativeTitleBar = false;
+    options.resizable = true;
+    options.launchAsync();
+}
+
 void DrumInsertEditor::paintOverChildren (juce::Graphics& g)
 {
     if (! dropHighlight)
@@ -296,6 +377,8 @@ void DrumInsertEditor::resized()
     footer.removeFromLeft (6);
     clearButton.setBounds (footer.removeFromLeft (100));
     footer.removeFromLeft (10);
+    loadButton.setBounds (footer.removeFromRight (96));
+    footer.removeFromRight (8);
     patternLabel.setBounds (footer);
 
     editorPanel.setBounds (r);

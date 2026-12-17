@@ -28,7 +28,9 @@ target_sources(DrumInsertTests PRIVATE
     UiTests.cpp
     GeneratorTests.cpp
     PerformanceTests.cpp
-    LibraryTests.cpp)
+    LibraryTests.cpp
+    AllocationTracker.cpp
+    RealtimeTests.cpp)
 target_include_directories(DrumInsertTests PRIVATE "${PROJECT_SOURCE_DIR}/src")
 target_compile_definitions(DrumInsertTests PRIVATE
     ${DRUM_INSERT_COMPILE_DEFINITIONS}

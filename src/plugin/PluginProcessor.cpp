@@ -98,6 +98,9 @@ void DrumInsertProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     currentSampleRate = sampleRate;
     maxChunk = juce::jmax (16, samplesPerBlock);
+    cpuMeter.prepare (sampleRate);
+    preparedSampleRate.store (sampleRate);
+    preparedBlockSize.store (samplesPerBlock);
 
     rack.prepare (sampleRate, maxChunk, isNonRealtime());
     setLatencySamples (rack.getTotalLatencySamples());
@@ -129,6 +132,7 @@ void DrumInsertProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
 {
     juce::ScopedNoDenormals noDenormals;
     const RealtimeRetirement::ScopedAudioBlock audioBlock (retirement);
+    const auto cpuStart = cpuMeter.begin();
 
     const auto totalSamples = buffer.getNumSamples();
     buffer.clear();
@@ -284,6 +288,105 @@ void DrumInsertProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     }
 
     midiIn.clear();
+
+    // A misbehaving instrument must never send NaN/Inf to the DAW (it can wreck a whole mix bus).
+    for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+    {
+        const auto* d = buffer.getReadPointer (ch);
+        float acc = 0.0f;
+        for (int n = 0; n < totalSamples; ++n)
+            acc += d[n] * 0.0f;          // stays 0 unless a sample is NaN or Inf
+        if (acc != 0.0f || std::isnan (acc))
+        {
+            buffer.clear();
+            nonFiniteBlocks.fetch_add (1, std::memory_order_relaxed);
+            break;
+        }
+    }
+
+    cpuMeter.end (cpuStart, totalSamples);
+}
+
+//==============================================================================
+void DrumInsertProcessor::timerCallback()
+{
+    syncHumanize();
+
+    // Session log, written from the message thread only.
+    const auto sr = preparedSampleRate.load();
+    const auto bs = preparedBlockSize.load();
+    if (sr > 0.0 && (sr != loggedSampleRate || bs != loggedBlockSize))
+    {
+        loggedSampleRate = sr;
+        loggedBlockSize = bs;
+        DiagnosticsLog::write ("Audio prepared: " + juce::String (sr, 0) + " Hz, block " + juce::String (bs)
+                               + ", latency " + juce::String (getLatencySamples()) + " samples");
+    }
+
+    const auto now = juce::Time::getMillisecondCounter();
+    if (now - lastLoadLogMs > 10000)
+    {
+        const auto over = cpuMeter.getOverBudgetBlocks();
+        const auto bad = nonFiniteBlocks.load();
+        if (over != loggedOverBudget)
+            DiagnosticsLog::write ("Audio overloads: " + juce::String (over - loggedOverBudget)
+                                   + " blocks took longer than real time (peak load "
+                                   + juce::String (cpuMeter.getPeak() * 100.0, 0) + "%)");
+        if (bad != loggedNonFinite)
+            DiagnosticsLog::write ("Muted " + juce::String (bad - loggedNonFinite)
+                                   + " blocks because an instrument produced invalid audio (NaN/Inf)");
+        loggedOverBudget = over;
+        loggedNonFinite = bad;
+        lastLoadLogMs = now;
+    }
+}
+
+juce::String DrumInsertProcessor::getDiagnosticReport() const
+{
+    juce::String r;
+    const juce::PluginHostType host;
+
+    r << "Drum Insert " << DRUM_INSERT_VERSION_STRING << " diagnostic report\n"
+      << "Created: " << juce::Time::getCurrentTime().toString (true, true) << "\n"
+      << "OS: " << juce::SystemStats::getOperatingSystemName()
+      << (juce::SystemStats::isOperatingSystem64Bit() ? " (64-bit)" : "") << "\n"
+      << "CPU: " << juce::SystemStats::getCpuModel() << ", " << juce::SystemStats::getNumCpus() << " cores\n"
+      << "Host: " << host.getHostDescription() << " (" << juce::PluginHostType::getHostPath() << ")\n"
+      << "Plugin format: " << juce::AudioProcessor::getWrapperTypeDescription (wrapperType) << "\n"
+      << "Sample rate: " << juce::String (preparedSampleRate.load(), 0) << " Hz, block " << preparedBlockSize.load()
+      << ", reported latency " << getLatencySamples() << " samples"
+      << (isNonRealtime() ? ", OFFLINE RENDER" : "") << "\n"
+      << "Transport: " << (isTransportPlaying() ? "playing" : "stopped") << " at "
+      << juce::String (getTransportBpm(), 2) << " bpm\n"
+      << "Audio load: average " << juce::String (cpuMeter.getAverage() * 100.0, 1) << "%, peak "
+      << juce::String (cpuMeter.getPeak() * 100.0, 1) << "%, "
+      << cpuMeter.getHeavyBlocks() << " blocks over 70%, " << cpuMeter.getOverBudgetBlocks()
+      << " over 100% (of " << cpuMeter.getBlocks() << ")\n"
+      << "Invalid-audio blocks muted: " << nonFiniteBlocks.load() << "\n\n";
+
+    r << "Instruments:\n";
+    for (int i = 0; i < numSlots; ++i)
+    {
+        const auto info = rack.getSlotInfo (i);
+        r << "  Slot " << (i + 1) << ": ";
+        if (info.hasInstance)
+        {
+            const auto& map = slotMapInfo[(size_t) i];
+            r << info.name << " by " << info.manufacturer << " [" << info.formatName << "], latency "
+              << info.latencySamples << ", map: " << map.source
+              << (map.unmatchedLanes.isEmpty() ? juce::String() : ", unmatched: " + map.unmatchedLanes.joinIntoString (", "));
+        }
+        else if (info.isMissing)  r << "MISSING " << info.name << " (" << info.error << ")";
+        else if (info.isLoading)  r << "loading " << info.name;
+        else                      r << "empty";
+        r << "\n";
+    }
+
+    r << "\nRecent log:\n";
+    for (auto& line : DiagnosticsLog::tail (40))
+        r << "  " << line << "\n";
+
+    return r;
 }
 
 //==============================================================================
@@ -484,6 +587,12 @@ void DrumInsertProcessor::loadInstrument (int slot, const juce::PluginDescriptio
         if (error.isEmpty())
             if (auto* plugin = rack.getPluginInstance (slot))
                 applyRecognition (slot, recognizer->recognise (*plugin, description));
+
+        DiagnosticsLog::write ("Slot " + juce::String (slot + 1) + ": "
+                               + (error.isEmpty() ? "loaded " : "FAILED to load ")
+                               + description.name + " [" + description.pluginFormatName + "] "
+                               + description.fileOrIdentifier
+                               + (error.isEmpty() ? ", map: " + slotMapInfo[(size_t) slot].source : " - " + error));
 
         if (onDone)
             onDone (error);

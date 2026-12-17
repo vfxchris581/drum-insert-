@@ -28,8 +28,8 @@ a phase is only "done" when it has working code **and** automated tests.
 | 5 | Metal drum generator (14 styles, knob panel, live regeneration) | ✅ Done and tested |
 | 6 | Humanization, dedicated double bass / snare / cymbal sections, live modification | ✅ Done and tested |
 | 7 | Library (grooves, presets, drum maps), MIDI export / import / drag-and-drop, multi-output routing | ✅ Done and tested |
-| 8 | Performance work + DAW compatibility matrix | ⏳ Next |
-| 9 | Windows installer, macOS DMG, signing/notarisation | ⏳ |
+| 8 | Performance, real-time safety, diagnostics, DAW compatibility matrix | ✅ Done and tested (real-DAW checks are manual, see [`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md)) |
+| 9 | Windows installer, macOS DMG, signing/notarisation | ⏳ Next |
 
 ### What works today
 
@@ -106,6 +106,13 @@ a phase is only "done" when it has working code **and** automated tests.
   SSD set to separate kick / snare / toms / overheads outputs) can go to Main, any of the
   16 Drum Insert outputs, or Off, using the slot's **Outs** menu. By default every output
   follows the slot, so nothing is ever lost. Routing is saved with the project.
+- **Real-time safe and measured**: the audio callback makes zero memory allocations (proven
+  by a test that counts them), takes no locks and does no file I/O. Drum Insert's own cost
+  with 8 instruments is under 1% of one core at normal settings. A 30-minute session stays
+  sample-exact. See [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md).
+- **Diagnostics**: a load meter in the footer and a diagnostics window (host, audio setup,
+  load, overloads, each slot's instrument and map, session log) with **Copy report** for bug
+  reports. Invalid audio (NaN/Inf) from a broken instrument is muted, never passed to the DAW.
 - **Project save/restore**: hosted instruments, their full internal state, routing and the
   pattern. An instrument that is missing when a project is reopened keeps its saved data and
   writes it back unchanged, so opening the project on a machine without it doesn't destroy anything.
@@ -129,11 +136,15 @@ bundle (it contains the scanner helper) to:
 
 Every push builds and tests on Windows, macOS (universal Apple Silicon + Intel) and Linux in
 GitHub Actions, validates the plugin with [pluginval](https://github.com/Tracktion/pluginval)
-at strictness 5, and uploads the zipped VST3 as a build artifact.
+at strictness 10 (the highest), runs the benchmark, and uploads the zipped VST3 as a build artifact.
 
 ## Tests
 
-`DrumInsertTests` runs 3,100+ checks, including:
+`DrumInsertTests` runs 3,250+ checks, including:
+
+- **real-time safety**: zero allocations in the audio callback (with hosted instruments, and
+  while other threads edit, regenerate and swap instruments), a 30-minute live-editing session
+  that stays sample-exact, tempo ramps, and the NaN guard;
 
 - the MIDI scheduler at 44.1 / 48 / 88.2 / 96 / 192 kHz and 32 to 1000-sample blocks, tempo
   changes, loops, locates, and a randomised stress run that checks no note is ever stuck or doubled;

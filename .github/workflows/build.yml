@@ -64,6 +64,14 @@ jobs:
             ctest --test-dir build -C $BUILD_TYPE --output-on-failure
           fi
 
+      - name: Benchmark (8 hosted instruments, 44.1-192 kHz, 32-512 buffers)
+        shell: bash
+        run: |
+          EXE=$(find build -type f \( -name DrumInsertTests -o -name DrumInsertTests.exe \) | head -n 1)
+          if [ "$RUNNER_OS" = "Linux" ]; then RUN="xvfb-run -a"; else RUN=""; fi
+          echo "### Benchmark on ${{ matrix.name }}" >> "$GITHUB_STEP_SUMMARY"
+          $RUN "$EXE" --benchmark | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Locate plugin
         id: locate
         shell: bash
@@ -82,9 +90,9 @@ jobs:
           PV="pluginval/${{ matrix.pluginval_exe }}"
           chmod +x "$PV" || true
           if [ "$RUNNER_OS" = "Linux" ]; then
-            xvfb-run -a "$PV" --strictness-level 5 --validate-in-process --output-dir pluginval-logs --validate "${{ steps.locate.outputs.bundle }}"
+            xvfb-run -a "$PV" --strictness-level 10 --validate-in-process --output-dir pluginval-logs --validate "${{ steps.locate.outputs.bundle }}"
           else
-            "$PV" --strictness-level 5 --validate-in-process --output-dir pluginval-logs --validate "${{ steps.locate.outputs.bundle }}"
+            "$PV" --strictness-level 10 --validate-in-process --output-dir pluginval-logs --validate "${{ steps.locate.outputs.bundle }}"
           fi
 
       - name: Package plugin

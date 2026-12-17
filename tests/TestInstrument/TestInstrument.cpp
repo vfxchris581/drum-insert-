@@ -87,7 +87,9 @@ public:
                 if (heldNote >= 0)
                 {
                     const int ch = (heldNote >= 60 && hasSecond) ? 2 : 0;
-                    buffer.setSample (ch, pos, (float) heldNote / 128.0f);
+                    // Note 127 simulates a broken instrument: it outputs NaN.
+                    buffer.setSample (ch, pos, heldNote == 127 ? std::numeric_limits<float>::quiet_NaN()
+                                                               : (float) heldNote / 128.0f);
                     buffer.setSample (ch + 1, pos, (float) heldVelocity / 127.0f);
                 }
         };

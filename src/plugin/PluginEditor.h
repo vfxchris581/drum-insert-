@@ -42,6 +42,8 @@ private:
     juce::TooltipWindow tooltips { this, 600 };
 
     juce::Label titleLabel, scanLabel, transportLabel, patternLabel;
+    juce::TextButton loadButton { "Load 0%" };
+    void showDiagnostics();
     juce::TextButton scanButton { "Scan Plugins" }, importButton { "Load MIDI Loop..." }, clearButton { "Clear Loop" };
     juce::ComboBox loopTargetBox;
     double scanProgress = 0.0;

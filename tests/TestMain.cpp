@@ -154,6 +154,8 @@ static int exportMidi (const juce::File& folder)
     return 0;
 }
 
+int runBenchmark();
+
 int main (int argc, char** argv)
 {
     const juce::ScopedJuceInitialiser_GUI juceInit;
@@ -163,6 +165,9 @@ int main (int argc, char** argv)
                          argc > 4 ? juce::String (argv[4]).getIntValue() : 1);
     if (argc > 2 && juce::String (argv[1]) == "--export-midi")
         return exportMidi (juce::File::getCurrentWorkingDirectory().getChildFile (argv[2]));
+
+    if (argc > 1 && juce::String (argv[1]) == "--benchmark")
+        return runBenchmark();
 
     if (argc > 2 && juce::String (argv[1]) == "--screenshot")
         return renderScreenshot (juce::File::getCurrentWorkingDirectory().getChildFile (argv[2]));
