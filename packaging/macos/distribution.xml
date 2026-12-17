@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+    <title>Drum Insert @VERSION@</title>
+    <welcome file="welcome.txt" mime-type="text/plain"/>
+    <license file="LICENSE.txt" mime-type="text/plain"/>
+    <options customize="never" require-scripts="false" hostArchitectures="arm64,x86_64"/>
+    <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
+    <os-version min="11.0"/>
+    <choices-outline>
+        <line choice="vst3"/>
+    </choices-outline>
+    <choice id="vst3" title="Drum Insert VST3">
+        <pkg-ref id="com.vfxchris581.druminsert.vst3"/>
+    </choice>
+    <pkg-ref id="com.vfxchris581.druminsert.vst3" version="@VERSION@">DrumInsertVST3.pkg</pkg-ref>
+</installer-gui-script>

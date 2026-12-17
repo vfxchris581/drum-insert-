@@ -1,0 +1,11 @@
+Drum Insert @VERSION@
+
+This installs the Drum Insert VST3 plugin (Apple Silicon and Intel) to:
+  /Library/Audio/Plug-Ins/VST3/Drum Insert.vst3
+
+Drum Insert hosts your own drum instruments (Superior Drummer 3, SSD, RS Drums,
+Kontakt...) and plays them from its drum editor and metal groove generator.
+The instruments are not included.
+
+Drum Insert is free software under the GNU Affero General Public License v3.
+Source code: https://github.com/vfxchris581/drum-insert-

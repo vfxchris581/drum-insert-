@@ -1,0 +1,16 @@
+Drum Insert is installed.
+
+Location:
+  C:\Program Files\Common Files\VST3\Drum Insert.vst3
+
+Next steps:
+  1. Open your DAW and rescan plugins if it doesn't find Drum Insert by itself.
+  2. Put Drum Insert on an instrument track.
+  3. In Drum Insert, press "Scan Plugins", then load your drum instruments
+     (Superior Drummer 3, SSD, RS Drums, Kontakt...) into the slots.
+
+Your own grooves, presets and drum maps are stored in your user folder and are
+kept if you uninstall or update.
+
+Drum Insert is free software under the GNU AGPLv3.
+Source code: https://github.com/vfxchris581/drum-insert-

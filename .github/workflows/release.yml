@@ -1,0 +1,257 @@
+name: Release installers
+
+# Builds, tests and packages Drum Insert for Windows (installer .exe) and macOS (.dmg with a
+# .pkg installer), then installs each package on a clean runner and validates the INSTALLED
+# plugin with pluginval before anything is published.
+#
+# - Run manually (Actions > Release installers > Run workflow) to build and verify installers
+#   without publishing anything.
+# - Push a tag like v0.1.0 to also publish a GitHub Release with both installers attached.
+#   The tag must match the version in CMakeLists.txt.
+#
+# Signing is optional and switches on automatically when the secrets in docs/RELEASING.md exist.
+
+on:
+  workflow_dispatch:
+  push:
+    tags: [ 'v*' ]
+
+permissions:
+  contents: write
+
+env:
+  BUILD_TYPE: Release
+  PLUGINVAL_VERSION: v1.0.4
+
+jobs:
+  version:
+    name: Check version
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        shell: bash
+        run: |
+          VERSION=$(sed -n 's/^project(DrumInsert VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          echo "CMake version: $VERSION"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF#refs/tags/v}"
+            if [[ "${TAG%%-*}" != "$VERSION" ]]; then
+              echo "::error::Tag v$TAG does not match CMakeLists.txt version $VERSION"
+              exit 1
+            fi
+            VERSION="$TAG"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+  windows:
+    name: Windows installer
+    needs: version
+    runs-on: windows-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      HAS_SIGNING: ${{ secrets.WINDOWS_PFX_BASE64 != '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }}
+
+      - name: Build
+        run: cmake --build build --config ${{ env.BUILD_TYPE }} --parallel 4
+
+      - name: Tests
+        run: ctest --test-dir build -C ${{ env.BUILD_TYPE }} --output-on-failure
+
+      - name: Locate bundle
+        id: locate
+        shell: bash
+        run: |
+          BUNDLE=$(find build/DrumInsert_artefacts -name "Drum Insert.vst3" -maxdepth 4 -type d | head -n 1)
+          test -n "$BUNDLE"
+          echo "bundle=$(cygpath -w "$BUNDLE")" >> "$GITHUB_OUTPUT"
+
+      - name: Sign plugin binaries
+        if: env.HAS_SIGNING == 'true'
+        shell: pwsh
+        env:
+          PFX_BASE64: ${{ secrets.WINDOWS_PFX_BASE64 }}
+          PFX_PASSWORD: ${{ secrets.WINDOWS_PFX_PASSWORD }}
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP "sign.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:PFX_BASE64))
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName | Select-Object -Last 1
+          $files = Get-ChildItem -Recurse "${{ steps.locate.outputs.bundle }}" -Include *.vst3,*.exe -File
+          foreach ($f in $files) {
+            & $signtool.FullName sign /f $pfx /p $env:PFX_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $f.FullName
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup --no-progress -y
+          }
+          & $iscc /DAppVersion=$env:VERSION "/DBundleDir=${{ steps.locate.outputs.bundle }}" "/DOutDir=$env:GITHUB_WORKSPACE\dist" packaging\windows\DrumInsert.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Sign installer
+        if: env.HAS_SIGNING == 'true'
+        shell: pwsh
+        env:
+          PFX_PASSWORD: ${{ secrets.WINDOWS_PFX_PASSWORD }}
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP "sign.pfx"
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName | Select-Object -Last 1
+          & $signtool.FullName sign /f $pfx /p $env:PFX_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 (Get-ChildItem dist\*.exe).FullName
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Remove-Item $pfx
+
+      - name: Install, validate installed plugin, uninstall
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem dist\*.exe).FullName
+          Start-Process $setup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/LOG=install.log" -Wait
+          $installed = "${env:CommonProgramFiles}\VST3\Drum Insert.vst3"
+          foreach ($p in @("$installed\Contents\x86_64-win\Drum Insert.vst3", "$installed\Contents\Resources\DrumInsertScanner.exe")) {
+            if (-not (Test-Path $p)) { Get-Content install.log; throw "Missing after install: $p" }
+          }
+          Write-Host "Installed files:"; Get-ChildItem -Recurse $installed | Select-Object FullName
+
+          Invoke-WebRequest "https://github.com/Tracktion/pluginval/releases/download/$env:PLUGINVAL_VERSION/pluginval_Windows.zip" -OutFile pluginval.zip
+          Expand-Archive pluginval.zip -DestinationPath pluginval
+          .\pluginval\pluginval.exe --strictness-level 10 --validate-in-process --validate "$installed"
+          if ($LASTEXITCODE -ne 0) { throw "pluginval failed on the installed plugin" }
+
+          $uninstaller = Get-ChildItem "${env:ProgramData}\Drum Insert\Uninstall\unins*.exe" | Select-Object -First 1
+          Start-Process $uninstaller.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait
+          Start-Sleep -Seconds 3
+          if (Test-Path $installed) { throw "Uninstall left $installed behind" }
+          Write-Host "Install, validation and uninstall OK"
+
+      - name: Upload installer (workflow artifact)
+        continue-on-error: true   # artifact storage may be full; the release upload below is what matters
+        uses: actions/upload-artifact@v4
+        with:
+          name: DrumInsert-${{ env.VERSION }}-Windows
+          path: dist/*.exe
+          retention-days: 7
+
+      - name: Publish to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.exe
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          fail_on_unmatched_files: true
+          body: |
+            ## Drum Insert ${{ needs.version.outputs.version }}
+
+            **Windows:** download `DrumInsert-…-Windows-x64-Setup.exe` and run it. The plugin is installed to `C:\Program Files\Common Files\VST3`.
+            **macOS (Apple Silicon + Intel, macOS 11+):** open `DrumInsert-…-macOS.dmg` and run `Install Drum Insert.pkg`. The plugin is installed to `/Library/Audio/Plug-Ins/VST3`.
+
+            Then open your DAW, put Drum Insert on an instrument track, press **Scan Plugins** and load your drum instruments.
+
+            Drum Insert is free software under the GNU AGPLv3. The source code for this release is the `${{ github.ref_name }}` tag of this repository.
+
+  macos:
+    name: macOS installer
+    needs: version
+    runs-on: macos-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      HAS_SIGNING: ${{ secrets.MACOS_CERTIFICATES_P12_BASE64 != '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }}
+
+      - name: Build
+        run: cmake --build build --config ${{ env.BUILD_TYPE }} --parallel 4
+
+      - name: Tests
+        run: ctest --test-dir build -C ${{ env.BUILD_TYPE }} --output-on-failure
+
+      - name: Import signing certificates
+        if: env.HAS_SIGNING == 'true'
+        env:
+          P12_BASE64: ${{ secrets.MACOS_CERTIFICATES_P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.MACOS_CERTIFICATES_PASSWORD }}
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          KC_PASS=$(uuidgen)
+          echo "$P12_BASE64" | base64 --decode > "$RUNNER_TEMP/certs.p12"
+          security create-keychain -p "$KC_PASS" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KC_PASS" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/certs.p12" -P "$P12_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          security set-key-partition-list -S apple-tool:,apple:,codesign:,productsign: -s -k "$KC_PASS" "$KEYCHAIN"
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          rm "$RUNNER_TEMP/certs.p12"
+          security find-identity -v "$KEYCHAIN"
+
+      - name: Build DMG
+        env:
+          MACOS_SIGN_APP_IDENTITY: ${{ secrets.MACOS_SIGN_APP_IDENTITY }}
+          MACOS_SIGN_INSTALLER_IDENTITY: ${{ secrets.MACOS_SIGN_INSTALLER_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          BUNDLE=$(find build -name "Drum Insert.vst3" -type d -path "*VST3*" -not -path "*/Contents/*" | head -n 1)
+          test -n "$BUNDLE"
+          echo "Bundle: $BUNDLE"
+          lipo -archs "$BUNDLE/Contents/MacOS/Drum Insert" | tee archs.txt
+          grep -q arm64 archs.txt && grep -q x86_64 archs.txt
+          packaging/macos/make_dmg.sh "$BUNDLE" "$VERSION" dist
+
+      - name: Install from DMG, validate installed plugin
+        run: |
+          DMG=$(ls dist/*.dmg)
+          hdiutil attach "$DMG" -mountpoint /tmp/di-dmg -nobrowse
+          ls -la /tmp/di-dmg
+          test -f "/tmp/di-dmg/Read Me.txt"
+          pkgutil --check-signature "/tmp/di-dmg/Install Drum Insert.pkg" || echo "(installer package is not Developer ID signed)"
+          sudo installer -pkg "/tmp/di-dmg/Install Drum Insert.pkg" -target / -verboseR
+          hdiutil detach /tmp/di-dmg
+
+          INSTALLED="/Library/Audio/Plug-Ins/VST3/Drum Insert.vst3"
+          test -f "$INSTALLED/Contents/MacOS/Drum Insert"
+          test -d "$INSTALLED/Contents/Resources/DrumInsertScanner.app"
+          codesign --verify --deep --strict --verbose=2 "$INSTALLED"
+          lipo -archs "$INSTALLED/Contents/MacOS/Drum Insert"
+
+          curl -fsSL -o pluginval.zip "https://github.com/Tracktion/pluginval/releases/download/${PLUGINVAL_VERSION}/pluginval_macOS.zip"
+          mkdir -p pluginval && (cd pluginval && unzip -q ../pluginval.zip)
+          pluginval/pluginval.app/Contents/MacOS/pluginval --strictness-level 10 --validate-in-process --validate "$INSTALLED"
+          echo "Install and validation OK"
+
+      - name: Upload DMG (workflow artifact)
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: DrumInsert-${{ env.VERSION }}-macOS
+          path: dist/*.dmg
+          retention-days: 7
+
+      - name: Publish to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.dmg
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          fail_on_unmatched_files: true
+          body: |
+            ## Drum Insert ${{ needs.version.outputs.version }}
+
+            **Windows:** download `DrumInsert-…-Windows-x64-Setup.exe` and run it. The plugin is installed to `C:\Program Files\Common Files\VST3`.
+            **macOS (Apple Silicon + Intel, macOS 11+):** open `DrumInsert-…-macOS.dmg` and run `Install Drum Insert.pkg`. The plugin is installed to `/Library/Audio/Plug-Ins/VST3`.
+
+            Then open your DAW, put Drum Insert on an instrument track, press **Scan Plugins** and load your drum instruments.
+
+            Drum Insert is free software under the GNU AGPLv3. The source code for this release is the `${{ github.ref_name }}` tag of this repository.

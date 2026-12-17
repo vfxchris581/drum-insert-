@@ -1,0 +1,4 @@
+#!/bin/sh
+# Remove an older install first so no stale files are left inside the bundle.
+rm -rf "/Library/Audio/Plug-Ins/VST3/Drum Insert.vst3"
+exit 0
