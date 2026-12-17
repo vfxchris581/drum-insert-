@@ -127,11 +127,13 @@ public:
             AllocationTracker::reset();
             {
                 AllocationTracker::ScopedAudioThread audio;
-                std::vector<int> v (100);
-                juce::String s ("this string is long enough to need the heap for sure");
-                juce::ignoreUnused (v, s);
+                // Kept alive past the scope through a volatile sink, so the optimiser can't elide them.
+                static std::vector<int>* volatile sink = nullptr;
+                sink = new std::vector<int> (100);
+                sink->push_back (1);
+                delete sink;
             }
-            expectGreaterOrEqual (AllocationTracker::count(), 2LL);
+            expectGreaterOrEqual (AllocationTracker::count(), 2LL, "new vector + its storage");
             AllocationTracker::reset();
             { std::vector<int> outside (100); juce::ignoreUnused (outside); }
             expectEquals (AllocationTracker::count(), 0LL, "only the audio thread scope is counted");
