@@ -42,6 +42,8 @@ DrumInsertEditor::DrumInsertEditor (DrumInsertProcessor& p)
 
     for (int i = 0; i < DrumInsertProcessor::numSlots; ++i)
         rackContent.addAndMakeVisible (strips.add (new SlotStrip (processor, i)));
+    midiOutStrip = std::make_unique<MidiOutStrip> (processor);
+    rackContent.addAndMakeVisible (*midiOutStrip);
 
     for (auto* tab : { &rackTab, &editorTab, &generatorTab, &performanceTab, &libraryTab })
     {
@@ -131,6 +133,7 @@ void DrumInsertEditor::changeListenerCallback (juce::ChangeBroadcaster*)
 
     for (auto* s : strips)
         s->refresh();
+    midiOutStrip->refresh();
 
     auto& scan = processor.getScanManager();
     const auto count = scan.getInstruments().size();
@@ -388,10 +391,11 @@ void DrumInsertEditor::resized()
     rackViewport.setBounds (r.reduced (margin, margin));
     const auto width = rackViewport.getMaximumVisibleWidth();
     const auto stripH = SlotStrip::preferredHeight;
-    rackContent.setSize (width, strips.size() * (stripH + stripGap));
+    rackContent.setSize (width, strips.size() * (stripH + stripGap) + MidiOutStrip::preferredHeight);
 
     for (int i = 0; i < strips.size(); ++i)
         strips[i]->setBounds (0, i * (stripH + stripGap), width, stripH);
+    midiOutStrip->setBounds (0, strips.size() * (stripH + stripGap), width, MidiOutStrip::preferredHeight);
 }
 
 } // namespace di

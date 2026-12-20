@@ -38,7 +38,7 @@ public:
 
     const juce::String getName() const override { return "Drum Insert"; }
     bool acceptsMidi() const override { return true; }
-    bool producesMidi() const override { return false; }
+    bool producesMidi() const override { return true; }
     bool isMidiEffect() const override { return false; }
     double getTailLengthSeconds() const override { return 10.0; } // cymbal decays of hosted kits
 
@@ -128,6 +128,23 @@ public:
     bool isTransportPlaying() const noexcept { return transportPlaying.load (std::memory_order_relaxed); }
     double getTransportPpq() const noexcept { return transportPpq.load (std::memory_order_relaxed); }
 
+    // --- MIDI output to the DAW ------------------------------------------------------------
+    /** Drum Insert can also send its drum part out as MIDI, for an instrument that runs
+        elsewhere in the DAW (e.g. SSD5 on another track). The notes come from one slot's lanes
+        (or all slots), re-mapped to the layout the receiving instrument expects. */
+    struct MidiOutSettings
+    {
+        bool enabled = false;
+        int sourceSlot = -1;              // -1: lanes of every slot
+        juce::String layoutId = "same";   // "same" (source notes), "gm", or a KitLayouts id
+        int channel = 10;                 // 1..16
+        bool operator== (const MidiOutSettings&) const = default;
+    };
+    MidiOutSettings getMidiOutSettings() const { return midiOut; }
+    void setMidiOutSettings (const MidiOutSettings&);
+    /** Lanes the chosen layout has no note for (they are not sent). */
+    juce::StringArray getMidiOutUnmatchedLanes() const { return midiOutUnmatched; }
+
     // --- Diagnostics (Phase 8) -----------------------------------------------------------
     const CpuMeter& getCpuMeter() const noexcept { return cpuMeter; }
     void resetDiagnostics() noexcept { cpuMeter.reset(); nonFiniteBlocks = 0; }
@@ -137,6 +154,8 @@ public:
     juce::String getDiagnosticReport() const;
 
     static constexpr int numSlots = InstrumentRack::numSlots;
+    /** Scheduler index of the virtual "slot" whose notes go to the DAW's MIDI output. */
+    static constexpr int midiOutSlot = numSlots;
 
 private:
     void timerCallback() override;
@@ -164,7 +183,13 @@ private:
 
     // audio thread state
     MidiScheduler scheduler;
-    std::array<juce::MidiBuffer, (size_t) numSlots> slotMidi;
+    std::array<juce::MidiBuffer, (size_t) numSlots + 1> slotMidi;   // last one: DAW MIDI out
+    juce::MidiBuffer midiOutBuffer;
+    std::atomic<bool> midiOutEnabledForAudio { false };
+    std::atomic<int> midiOutChannelForAudio { 10 };
+    MidiOutSettings midiOut;                 // message thread
+    juce::StringArray midiOutUnmatched;      // message thread
+    Pattern withMidiOutNotes (const Pattern&);
     std::array<juce::AudioBuffer<float>, (size_t) numAuxOutputs> auxViews;
     std::array<juce::AudioBuffer<float>*, (size_t) numAuxOutputs> auxPointers {};
     std::array<HostedInstance*, (size_t) numSlots> lastInstance {};

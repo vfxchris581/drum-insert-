@@ -110,6 +110,12 @@ a phase is only "done" when it has working code **and** automated tests.
   SSD set to separate kick / snare / toms / overheads outputs) can go to Main, any of the
   16 Drum Insert outputs, or Off, using the slot's **Outs** menu. By default every output
   follows the slot, so nothing is ever lost. Routing is saved with the project.
+- **MIDI Out**: the rack's **MIDI Out** row sends the drum part to the DAW as MIDI, re-mapped
+  for an instrument outside Drum Insert, e.g. SSD5 on another track playing the same part as
+  Superior Drummer in slot 1. Choose the source (one slot's part or all), the receiving
+  instrument's layout (SSD5, General MIDI, or the same notes) and the channel. In REAPER, add a
+  send from the Drum Insert track to the SSD5 track with audio off and MIDI on, or put SSD5
+  after Drum Insert in the same FX chain.
 - **Real-time safe and measured**: the audio callback makes zero memory allocations (proven
   by a test that counts them), takes no locks and does no file I/O. Drum Insert's own cost
   with 8 instruments is under 1% of one core at normal settings. A 30-minute session stays

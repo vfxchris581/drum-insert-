@@ -1,5 +1,7 @@
 #include "PluginProcessor.h"
 #include "../core/KitLayouts.h"
+#include <optional>
+#include <algorithm>
 #include "PluginEditor.h"
 #include "../core/MidiFileImport.h"
 #include "../ui/PluginWindowManager.h"
@@ -60,6 +62,7 @@ DrumInsertProcessor::DrumInsertProcessor()
 
     for (auto& m : slotMidi)
         m.ensureSize (midiBytesPerSlot);
+    midiOutBuffer.ensureSize (midiBytesPerSlot);
 }
 
 DrumInsertProcessor::~DrumInsertProcessor()
@@ -111,6 +114,8 @@ void DrumInsertProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
         m.clear();
         m.ensureSize (midiBytesPerSlot);
     }
+    midiOutBuffer.clear();
+    midiOutBuffer.ensureSize (midiBytesPerSlot);
 
     scheduler.resetPosition();
     lastInstance.fill (nullptr);
@@ -163,7 +168,10 @@ void DrumInsertProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     const auto mainBusIndex = 0;
     const auto mainChannels = getBus (false, mainBusIndex) != nullptr ? getBus (false, mainBusIndex)->getNumberOfChannels() : 0;
 
-    std::array<MidiScheduler::SlotRouting, (size_t) numSlots> routing {};
+    std::array<MidiScheduler::SlotRouting, (size_t) numSlots + 1> routing {};
+    routing[(size_t) midiOutSlot] = { midiOutChannelForAudio.load (std::memory_order_relaxed),
+                                      midiOutEnabledForAudio.load (std::memory_order_relaxed) };
+    midiOutBuffer.clear();
     std::array<InstrumentRack::SlotRender, (size_t) numSlots> modes {};
 
     for (int start = 0; start < totalSamples; start += maxChunk)
@@ -254,7 +262,11 @@ void DrumInsertProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
         ctx.bpm = bpm;
         ctx.sampleRate = currentSampleRate;
         ctx.numSamples = n;
-        scheduler.process (ctx, pattern, routing.data(), slotMidi.data(), numSlots);
+        scheduler.process (ctx, pattern, routing.data(), slotMidi.data(), numSlots + 1);
+
+        // 3b. The DAW MIDI output part (notes for an instrument elsewhere in the DAW).
+        for (const auto meta : slotMidi[(size_t) midiOutSlot])
+            midiOutBuffer.addEvent (meta.data, meta.numBytes, meta.samplePosition + start);
 
         // 4. Run the instruments and collect their audio.
         auto chunkPosition = position;
@@ -288,7 +300,10 @@ void DrumInsertProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
                 midiActivity[(size_t) i].fetch_add (slotMidi[(size_t) i].getNumEvents(), std::memory_order_relaxed);
     }
 
+    // What leaves Drum Insert as MIDI is only its own output part, never the DAW's input.
     midiIn.clear();
+    if (! midiOutBuffer.isEmpty())
+        midiIn.addEvents (midiOutBuffer, 0, -1, 0);   // hosts pre-size this buffer
 
     // A misbehaving instrument must never send NaN/Inf to the DAW (it can wreck a whole mix bus).
     for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
@@ -732,7 +747,94 @@ void DrumInsertProcessor::setPattern (const Pattern& p)
 {
     const juce::ScopedLock sl (patternLock);
     patternCopy = p;
-    livePattern.publish (std::make_unique<Pattern> (p), retirement);
+    livePattern.publish (std::make_unique<Pattern> (withMidiOutNotes (p)), retirement);
+}
+
+Pattern DrumInsertProcessor::withMidiOutNotes (const Pattern& p)
+{
+    midiOutUnmatched.clear();
+
+    if (! midiOut.enabled || editorModel == nullptr)
+        return p;
+
+    const auto& map = editorModel->getMap();
+
+    // Where each source note goes: the layout's note for the lane's role, else the layout entry
+    // with the lane's name; "same" keeps the note as it is.
+    std::optional<InstrumentMap> target;
+    if (midiOut.layoutId == "gm")
+        target = InstrumentMap::generalMidi ({});
+    else if (auto* layout = findKitLayout (midiOut.layoutId))
+        target = layout->toInstrumentMap ({});
+
+    auto outNoteFor = [&] (const DrumLane* lane, int sourceNote) -> int
+    {
+        if (! target.has_value())
+            return sourceNote;
+        if (lane == nullptr)
+            return -1;
+        if (const auto n = target->noteFor (lane->role); n >= 0)
+            return n;
+        for (const auto& e : target->entries)
+            if (e.name.equalsIgnoreCase (lane->name))
+                return e.note;
+        return -1;
+    };
+
+    auto result = p;
+    std::vector<PatternNote> notes = p.getNotes();
+    std::vector<PatternNote> extra;
+
+    for (const auto& n : p.getNotes())
+    {
+        if (n.slot >= numSlots || (midiOut.sourceSlot >= 0 && n.slot != midiOut.sourceSlot))
+            continue;
+
+        const auto* lane = map.findLaneFor (n.slot, n.note);
+        const auto outNote = outNoteFor (lane, n.note);
+
+        if (outNote < 0)
+        {
+            midiOutUnmatched.addIfNotAlreadyThere (lane != nullptr ? lane->name : "Note " + juce::String (n.note));
+            continue;
+        }
+
+        // Two source lanes landing on the same output note at the same time: keep the louder.
+        auto same = std::find_if (extra.begin(), extra.end(), [&] (const PatternNote& x)
+        {
+            return x.note == outNote && std::abs (x.startPpq - n.startPpq) < 1.0e-9;
+        });
+
+        if (same != extra.end())
+        {
+            same->velocity = juce::jmax (same->velocity, n.velocity);
+            same->lengthPpq = juce::jmax (same->lengthPpq, n.lengthPpq);
+            continue;
+        }
+
+        extra.push_back ({ n.startPpq, n.lengthPpq, midiOutSlot, outNote, n.velocity });
+    }
+
+    notes.insert (notes.end(), extra.begin(), extra.end());
+    result.setNotes (std::move (notes));
+    return result;
+}
+
+void DrumInsertProcessor::setMidiOutSettings (const MidiOutSettings& s)
+{
+    auto clean = s;
+    clean.channel = juce::jlimit (1, 16, clean.channel);
+    clean.sourceSlot = juce::jlimit (-1, numSlots - 1, clean.sourceSlot);
+    if (clean.layoutId != "same" && clean.layoutId != "gm" && findKitLayout (clean.layoutId) == nullptr)
+        clean.layoutId = "same";
+
+    midiOut = clean;
+    midiOutChannelForAudio.store (clean.channel);
+    midiOutEnabledForAudio.store (clean.enabled);
+
+    const juce::ScopedLock sl (patternLock);
+    livePattern.publish (std::make_unique<Pattern> (withMidiOutNotes (patternCopy)), retirement);
+    mapInfoBroadcaster.sendChangeMessage();
 }
 
 Pattern DrumInsertProcessor::getPattern() const
@@ -767,6 +869,13 @@ void DrumInsertProcessor::getStateInformation (juce::MemoryBlock& dest)
     root.appendChild (editorModel->toValueTree(), nullptr);
     root.appendChild (generator->toValueTree(), nullptr);
 
+    juce::ValueTree out ("MIDIOUT");
+    out.setProperty ("enabled", midiOut.enabled, nullptr);
+    out.setProperty ("source", midiOut.sourceSlot, nullptr);
+    out.setProperty ("layout", midiOut.layoutId, nullptr);
+    out.setProperty ("channel", midiOut.channel, nullptr);
+    root.appendChild (out, nullptr);
+
     if (auto xml = root.createXml())
         copyXmlToBinary (*xml, dest);
 }
@@ -785,6 +894,19 @@ void DrumInsertProcessor::setStateInformation (const void* data, int sizeInBytes
 
     if (auto params = root.getChildWithName (parameters.state.getType()); params.isValid())
         parameters.replaceState (params);
+
+    {
+        const auto out = root.getChildWithName ("MIDIOUT");
+        MidiOutSettings s;
+        if (out.isValid())
+        {
+            s.enabled = (bool) out.getProperty ("enabled", false);
+            s.sourceSlot = (int) out.getProperty ("source", -1);
+            s.layoutId = out.getProperty ("layout", "same").toString();
+            s.channel = (int) out.getProperty ("channel", 10);
+        }
+        setMidiOutSettings (s);
+    }
 
     generator->restore (root.getChildWithName ("GENERATOR").isValid() ? root.getChildWithName ("GENERATOR")
                                                                       : juce::ValueTree ("GENERATOR"));

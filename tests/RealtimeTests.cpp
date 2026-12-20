@@ -480,3 +480,152 @@ int runBenchmark()
     }
     return 0;
 }
+
+//==============================================================================
+class MidiOutTests final : public juce::UnitTest
+{
+public:
+    MidiOutTests() : juce::UnitTest ("MIDI output for instruments elsewhere in the DAW", "midiout") {}
+
+    static int laneUid (DrumInsertProcessor& p, DrumRole role)
+    {
+        for (auto& l : p.getEditorModel().getMap().getLanes())
+            if (l.role == role)
+                return l.uid;
+        return 0;
+    }
+
+    /** Plays `blocks` blocks and returns every MIDI event the plugin sent out, with absolute sample times. */
+    static std::vector<std::pair<juce::int64, juce::MidiMessage>> play (Rig& rig, int blocks)
+    {
+        std::vector<std::pair<juce::int64, juce::MidiMessage>> out;
+        for (int b = 0; b < blocks; ++b)
+        {
+            const auto start = rig.samplePos;
+            rig.midi.clear();
+            rig.block (false);
+            for (const auto meta : rig.midi)
+                out.emplace_back (start + meta.samplePosition, meta.getMessage());
+        }
+        rig.midi.clear();
+        return out;
+    }
+
+    void runTest() override
+    {
+        beginTest ("Off by default: nothing is sent, and DAW input is never echoed");
+        {
+            Rig rig (48000.0, 256, false);
+            expect (rig.proc.producesMidi());
+            rig.midi.addEvent (juce::MidiMessage::noteOn (1, 36, (juce::uint8) 100), 0);
+            rig.block (false);
+            expect (rig.midi.isEmpty());
+            expect (play (rig, 200).empty());
+        }
+
+        beginTest ("The drum part goes out re-mapped to SSD5's notes, sample-accurate, with note-offs");
+        {
+            Rig rig (48000.0, 256, false);
+            auto& p = rig.proc;
+            const auto kick = laneUid (p, DrumRole::kick), openHat = laneUid (p, DrumRole::hihatOpen),
+                       crash = laneUid (p, DrumRole::crash1), snare = laneUid (p, DrumRole::snare);
+            p.getEditorModel().perform ("part", [&] (DrumDocument& d, DrumMap&)
+            {
+                d.clear();
+                d.add ({ 0, kick, 0.0, 0.25, 110 });
+                d.add ({ 0, crash, 0.0, 0.25, 120 });
+                d.add ({ 0, openHat, 1.0, 0.25, 90 });
+                d.add ({ 0, snare, 2.0, 0.25, 100 });
+            });
+
+            p.setMidiOutSettings ({ true, -1, "ssd5-original", 10 });
+            const auto events = play (rig, 220);   // 56,320 samples: beats 1-3 at 120 bpm
+
+            auto onAt = [&] (int note) -> juce::int64
+            {
+                for (auto& [t, m] : events)
+                    if (m.isNoteOn() && m.getNoteNumber() == note)
+                        return t;
+                return -1;
+            };
+            auto offCount = [&] (int note)
+            {
+                int c = 0;
+                for (auto& [t, m] : events)
+                    if (m.isNoteOff() && m.getNoteNumber() == note)
+                        ++c;
+                return c;
+            };
+
+            expectEquals (onAt (36), (juce::int64) 0, "kick on SSD5 Kick Center (36)");
+            expectEquals (onAt (55), (juce::int64) 0, "crash on SSD5 Crash Left Edge (55), not GM 49");
+            expectEquals (onAt (70), (juce::int64) 24000, "open hat on SSD5 Tip Open 2 (70) at beat 2");
+            expectEquals (onAt (38), (juce::int64) 48000, "snare on 38 at beat 3");
+            expectEquals (onAt (49), (juce::int64) -1, "nothing on the GM crash note");
+            expectEquals (onAt (46), (juce::int64) -1, "nothing on the GM open-hat note");
+            expectEquals (offCount (36), 1);
+            expectEquals (offCount (70), 1);
+
+            bool allOnChannel10 = true;
+            for (auto& [t, m] : events)
+                allOnChannel10 = allOnChannel10 && m.getChannel() == 10;
+            expect (allOnChannel10);
+
+            beginTest ("\"Same part as slot N\": only that slot's lanes are sent");
+            p.getEditorModel().perform ("crash to slot 2", [&] (DrumDocument&, DrumMap& m)
+            {
+                for (auto l : m.getLanes()) if (l.role == DrumRole::crash1) { l.slot = 1; m.updateLane (l); }
+            });
+            p.setMidiOutSettings ({ true, 0, "ssd5-original", 1 });
+            rig.ppq = 0.0;
+            const auto slot1 = play (rig, 20);
+            bool sawKick = false, sawCrash = false;
+            for (auto& [t, m] : slot1)
+            {
+                sawKick = sawKick || (m.isNoteOn() && m.getNoteNumber() == 36 && m.getChannel() == 1);
+                sawCrash = sawCrash || (m.isNoteOn() && m.getNoteNumber() == 55);
+            }
+            expect (sawKick);
+            expect (! sawCrash);
+
+            beginTest ("Stopping the transport ends every note that went out");
+            rig.ppq = 0.0;
+            rig.midi.clear();
+            rig.block (false);                 // kick note-on at 0 (lasts 1/4 beat)
+            rig.midi.clear();
+            rig.playing = false;
+            const auto stopEvents = play (rig, 2);
+            bool kickOff = false;
+            for (auto& [t, m] : stopEvents)
+                kickOff = kickOff || (m.isNoteOff() && m.getNoteNumber() == 36);
+            expect (kickOff);
+
+            beginTest ("Settings are saved with the project");
+            juce::MemoryBlock state;
+            p.getStateInformation (state);
+            Rig other (48000.0, 256, false);
+            other.proc.setStateInformation (state.getData(), (int) state.getSize());
+            const auto restored = other.proc.getMidiOutSettings();
+            expect (restored.enabled);
+            expectEquals (restored.sourceSlot, 0);
+            expectEquals (restored.layoutId, juce::String ("ssd5-original"));
+            expectEquals (restored.channel, 1);
+
+            beginTest ("No allocation in the audio thread while sending MIDI out");
+            rig.playing = true;
+            rig.midi.ensureSize (4096);
+            denseGroove (p);
+            p.setMidiOutSettings ({ true, -1, "ssd5-original", 10 });
+            for (int i = 0; i < 8; ++i) { rig.midi.clear(); rig.block (false); }
+            AllocationTracker::reset();
+            for (int i = 0; i < 3000; ++i)
+            {
+                rig.midi.clear();
+                rig.block (true);
+            }
+            expectEquals (AllocationTracker::count(), 0LL);
+        }
+    }
+};
+
+static MidiOutTests midiOutTests;

@@ -3,6 +3,7 @@
 #include "PluginProcessor.h"
 #include "../ui/LookAndFeel.h"
 #include "../ui/SlotStrip.h"
+#include "../ui/MidiOutStrip.h"
 #include "../ui/DrumEditorPanel.h"
 #include "../ui/GeneratorPanel.h"
 #include "../ui/PerformancePanel.h"
@@ -60,6 +61,7 @@ private:
     juce::Viewport rackViewport;
     juce::Component rackContent;
     juce::OwnedArray<SlotStrip> strips;
+    std::unique_ptr<MidiOutStrip> midiOutStrip;
 
     std::unique_ptr<juce::FileChooser> fileChooser;
     bool wasScanning = false;
