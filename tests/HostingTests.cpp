@@ -349,6 +349,46 @@ public:
             expect (findKitLayoutForPlugin ("Superior Drummer 3", "Toontrack") == nullptr);
         }
 
+        beginTest ("RS Drums layouts (Monarch, Monarch GM preset, Fairview, Sandnes): complete and consistent");
+        {
+            struct Expect { const char* id; int kick, snare, hatClosed, hatOpen, crash1, china, ride, tom1, floorTom1; };
+            // Same notes as Metalidim's factory maps for these kits.
+            const Expect expected[] = {
+                { "rsdrums_monarch",    24, 26, 43, 46, 49, 56, 62, 38, 35 },
+                { "rsdrums_monarch_gm", 36, 38, 54, 46, 49, 52, 59, 50, 43 },
+                { "rsdrums_fairview",   24, 26, 43, 46, 49, 58, 62, 38, 35 },
+                { "rsdrums_sandnes",    24, 26, 43, 46, 49, 56, 62, 38, 36 },
+            };
+            for (const auto& e : expected)
+            {
+                const auto* k = findKitLayout (e.id);
+                expect (k != nullptr, e.id);
+                if (k == nullptr)
+                    continue;
+                expect (k->name.startsWith ("RS Drums - "), k->name);
+                expect (k->matchesPlugin == nullptr, "chosen by hand: these run inside Kontakt");
+                const auto m = k->toInstrumentMap ("Kontakt");
+                std::set<int> notes;
+                std::set<DrumRole> roles;
+                for (const auto& entry : k->entries)
+                {
+                    expect (notes.insert (entry.note).second, juce::String (e.id) + " note twice: " + juce::String (entry.note));
+                    if (entry.role != DrumRole::none)
+                        expect (roles.insert (entry.role).second, juce::String (e.id) + " role twice: " + toString (entry.role));
+                }
+                expectGreaterOrEqual ((int) k->entries.size(), 25, e.id);
+                expectEquals (m.noteFor (DrumRole::kick), e.kick, e.id);
+                expectEquals (m.noteFor (DrumRole::snare), e.snare, e.id);
+                expectEquals (m.noteFor (DrumRole::hihatClosed), e.hatClosed, e.id);
+                expectEquals (m.noteFor (DrumRole::hihatOpen), e.hatOpen, e.id);
+                expectEquals (m.noteFor (DrumRole::crash1), e.crash1, e.id);
+                expectEquals (m.noteFor (DrumRole::china), e.china, e.id);
+                expectEquals (m.noteFor (DrumRole::ride), e.ride, e.id);
+                expectEquals (m.noteFor (DrumRole::tom1), e.tom1, e.id);
+                expectEquals (m.noteFor (DrumRole::floorTom1), e.floorTom1, e.id);
+            }
+        }
+
         beginTest ("SSD5 is recognised by name and gets its layout automatically");
         {
             juce::TemporaryFile tempDir;
@@ -393,6 +433,15 @@ public:
             expectEquals (laneNote (model.getMap(), DrumRole::splash), 50);
             expectEquals (laneNote (model.getMap(), DrumRole::tom1), 48);
             expectEquals (laneNote (model.getMap(), DrumRole::floorTom2), 41);
+
+            beginTest ("Choosing RS Drums - Monarch for a Kontakt slot moves the lanes to Monarch's notes");
+            expect (s.proc->applyKitLayout (1, "rsdrums_monarch"));
+            expect (s.proc->getSlotMapInfo (1).source.contains ("RS Drums - Monarch"));
+            expectEquals (laneNote (model.getMap(), DrumRole::kick), 24);
+            expectEquals (laneNote (model.getMap(), DrumRole::snare), 26);
+            expectEquals (laneNote (model.getMap(), DrumRole::hihatClosed), 43);
+            expectEquals (laneNote (model.getMap(), DrumRole::crash2), 54);
+            expectEquals (laneNote (model.getMap(), DrumRole::floorTom2), 33);
 
             beginTest ("General MIDI can be chosen back, and unknown layouts are refused");
             expect (s.proc->applyKitLayout (1, {}));
