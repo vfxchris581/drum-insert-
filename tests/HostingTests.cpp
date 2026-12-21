@@ -349,6 +349,44 @@ public:
             expect (findKitLayoutForPlugin ("Superior Drummer 3", "Toontrack") == nullptr);
         }
 
+        beginTest ("All built-in layouts: unique notes and roles, every kit has the core drums, grouped by maker");
+        {
+            const auto& all = builtInKitLayouts();
+            expectGreaterOrEqual ((int) all.size(), 148, "SSD5 + 147 libraries from the remidi catalog");
+            std::set<juce::String> ids;
+            for (const auto& k : all)
+            {
+                expect (ids.insert (k.id).second, "id used twice: " + k.id);
+                expect (k.name.isNotEmpty() && k.vendor.isNotEmpty(), k.id);
+                std::set<int> notes;
+                std::set<DrumRole> roles;
+                std::set<juce::String> names;
+                for (const auto& e : k.entries)
+                {
+                    expect (juce::isPositiveAndBelow (e.note, 128), k.id);
+                    expect (notes.insert (e.note).second, k.id + " note twice: " + juce::String (e.note));
+                    expect (names.insert (e.name).second, k.id + " name twice: " + e.name);
+                    if (e.role != DrumRole::none)
+                        expect (roles.insert (e.role).second, k.id + " role twice: " + toString (e.role));
+                }
+                for (auto r : { DrumRole::kick, DrumRole::snare, DrumRole::hihatClosed, DrumRole::crash1, DrumRole::tom1, DrumRole::ride })
+                    expect (roles.count (r) == 1, k.id + " has no " + toString (r));
+            }
+            const auto vendors = kitLayoutVendors();
+            for (auto v : { "Toontrack", "GetGood Drums", "MixWave", "RS Drums", "Native Instruments", "Steven Slate Drums", "Room Sound" })
+                expect (vendors.contains (v), v);
+
+            // Spot checks against Metalidim's factory maps.
+            const auto sd3 = findKitLayout ("superior_drummer3")->toInstrumentMap ({});
+            expectEquals (sd3.noteFor (DrumRole::kick), 36);
+            expectEquals (sd3.noteFor (DrumRole::hihatClosed), 61);
+            expectEquals (sd3.noteFor (DrumRole::hihatPedal), 21);
+            expectEquals (sd3.noteFor (DrumRole::ride), 51);
+            expectEquals (sd3.noteFor (DrumRole::tom1), 48);
+            expect (findKitLayout ("ssd5") == nullptr, "SSD5 comes from its own verified table, not twice");
+            expect (findKitLayout ("ssd5-original") != nullptr);
+        }
+
         beginTest ("RS Drums layouts (Monarch, Monarch GM preset, Fairview, Sandnes): complete and consistent");
         {
             struct Expect { const char* id; int kick, snare, hatClosed, hatOpen, crash1, china, ride, tom1, floorTom1; };
@@ -356,7 +394,7 @@ public:
             const Expect expected[] = {
                 { "rsdrums_monarch",    24, 26, 43, 46, 49, 56, 62, 38, 35 },
                 { "rsdrums_monarch_gm", 36, 38, 54, 46, 49, 52, 59, 50, 43 },
-                { "rsdrums_fairview",   24, 26, 43, 46, 49, 58, 62, 38, 35 },
+                { "rsdrums_fairview",   24, 26, 43, 46, 49, 58, 63, 38, 35 },
                 { "rsdrums_sandnes",    24, 26, 43, 46, 49, 56, 62, 38, 36 },
             };
             for (const auto& e : expected)

@@ -31,8 +31,13 @@ MidiOutStrip::MidiOutStrip (DrumInsertProcessor& p) : processor (p)
     layoutBox.addItem ("Same notes as the slot", sameId);
     layoutBox.addItem ("General MIDI", gmId);
     const auto& kits = builtInKitLayouts();
-    for (int i = 0; i < (int) kits.size(); ++i)
-        layoutBox.addItem (kits[(size_t) i].name, kitBase + i);
+    for (const auto& vendor : kitLayoutVendors())
+    {
+        layoutBox.addSectionHeading (vendor);
+        for (int i = 0; i < (int) kits.size(); ++i)
+            if (kits[(size_t) i].vendor == vendor)
+                layoutBox.addItem (kits[(size_t) i].name, kitBase + i);
+    }
     layoutBox.onChange = [this] { push(); };
     addAndMakeVisible (layoutBox);
 

@@ -58,9 +58,11 @@ a phase is only "done" when it has working code **and** automated tests.
      is applied automatically every time it's loaded again;
   2. otherwise, for instruments with a **built-in layout**, that layout. So far:
      **Steven Slate Drums 5** ("SSD5 Original" map, all 72 articulations, copied from SSD5's
-     Map page). Also **RS Drums - Monarch** (its "RS DRUMS" preset, and its "General MIDI"
-     preset), **Fairview** and **Progressive Prodigy: Simen Sandnes**, with every articulation,
-     from the same note data as Metalidim's factory maps. Any built-in layout can also be picked by hand for any slot under
+     Map page). Plus **147 more drum libraries' default layouts**, grouped by maker: Toontrack
+     (Superior Drummer 3, EZdrummer), GetGood Drums, MixWave, RS Drums (Monarch, Fairview,
+     Simen Sandnes), Room Sound, Bogren Digital, Native Instruments, BFD, Addictive Drums,
+     Ugritone, e-kits and more, with every articulation, from the same note data as
+     Metalidim's factory maps. Any built-in layout can also be picked by hand for any slot under
      **Map → Use a built-in layout**, which is useful for libraries inside Kontakt;
   3. otherwise it reads the per-note sound names the instrument reports to hosts
      (VST3 pitch names, the same mechanism Cubase uses for "Create Drum Map from Instrument");

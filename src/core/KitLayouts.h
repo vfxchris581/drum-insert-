@@ -16,6 +16,7 @@ struct KitLayout
 {
     juce::String id;                 // stable, used in saved state
     juce::String name;               // shown in menus, e.g. "Steven Slate Drums 5 (SSD5 Original)"
+    juce::String vendor;             // menu group, e.g. "Toontrack"
     juce::String sourceNote;         // where the table came from
     std::vector<InstrumentMap::Entry> entries;
 
@@ -26,6 +27,8 @@ struct KitLayout
 };
 
 const std::vector<KitLayout>& builtInKitLayouts();
+/** Vendors in menu order (alphabetical), for grouping the layout menus. */
+juce::StringArray kitLayoutVendors();
 const KitLayout* findKitLayout (const juce::String& id);
 const KitLayout* findKitLayoutForPlugin (const juce::String& pluginName, const juce::String& manufacturer);
 

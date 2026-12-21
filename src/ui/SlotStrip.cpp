@@ -333,9 +333,21 @@ void SlotStrip::showMapMenu()
 
     juce::PopupMenu layouts;
     const auto& all = builtInKitLayouts();
-    for (int i = 0; i < (int) all.size(); ++i)
-        layouts.addItem (100 + i, all[(size_t) i].name, true, info.source.endsWith (all[(size_t) i].name));
-    layouts.addItem (199, "General MIDI", true, info.source.startsWith ("General MIDI"));
+    layouts.addItem (99999, "General MIDI", true, info.source.startsWith ("General MIDI"));
+    layouts.addSeparator();
+    for (const auto& vendor : kitLayoutVendors())
+    {
+        juce::PopupMenu sub;
+        bool current = false;
+        for (int i = 0; i < (int) all.size(); ++i)
+            if (all[(size_t) i].vendor == vendor)
+            {
+                const bool ticked = info.source.endsWith (all[(size_t) i].name);
+                current = current || ticked;
+                sub.addItem (1000 + i, all[(size_t) i].name, true, ticked);
+            }
+        layouts.addSubMenu (vendor, sub, true, nullptr, current);
+    }
     m.addSubMenu ("Use a built-in layout", layouts);
 
     juce::Component::SafePointer<SlotStrip> safe (this);
@@ -361,14 +373,14 @@ void SlotStrip::showMapMenu()
             case 2: proc.reapplyInstrumentMap (s, true); break;
             case 3: proc.reapplyInstrumentMap (s, false); break;
             case 4: proc.addLanesForInstrument (s); break;
-            case 199: proc.applyKitLayout (s, {}); break;
+            case 99999: proc.applyKitLayout (s, {}); break;
             case 5:
                 proc.getRecognizer().deleteUserMap (info.instrumentKey);
                 proc.reapplyInstrumentMap (s, true);
                 break;
             default:
-                if (r >= 100 && r < 100 + (int) builtInKitLayouts().size())
-                    proc.applyKitLayout (s, builtInKitLayouts()[(size_t) (r - 100)].id);
+                if (r >= 1000 && r < 1000 + (int) builtInKitLayouts().size())
+                    proc.applyKitLayout (s, builtInKitLayouts()[(size_t) (r - 1000)].id);
                 break;
         }
     });
