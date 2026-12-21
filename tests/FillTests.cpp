@@ -143,7 +143,8 @@ public:
             expectEquals (kicks, 4);
             s.kickUnder = KickUnder::doubleBass;
             kicks = 0;
-            for (auto& h : FillGenerator::generate (s, 4, 4, 1)[0].hits) if (h.role == DrumRole::kick) ++kicks;
+            const auto doubleBass = FillGenerator::generate (s, 4, 4, 1);   // keep alive for the loop
+            for (auto& h : doubleBass[0].hits) if (h.role == DrumRole::kick) ++kicks;
             expectEquals (kicks, 16);
 
             s.kickUnder = KickUnder::none;
@@ -162,7 +163,8 @@ public:
                 s.seed = seed;
                 std::set<double> starts;
                 bool together = false;
-                for (auto& h : FillGenerator::generate (s, 4, 4, 1)[0].hits)
+                const auto linear = FillGenerator::generate (s, 4, 4, 1);
+                for (auto& h : linear[0].hits)
                     together = together || ! starts.insert (h.start).second;
                 expect (! together, "linear: never two drums at once");
             }
