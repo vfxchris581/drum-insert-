@@ -162,7 +162,9 @@ jobs:
   macos:
     name: macOS installer
     needs: version
-    runs-on: macos-latest
+    # Intel runner: the Apple Silicon runner queue is often full. The build is still universal
+    # (arm64 + x86_64, checked with lipo below).
+    runs-on: ${{ vars.MACOS_RELEASE_RUNNER || 'macos-15-intel' }}
     env:
       VERSION: ${{ needs.version.outputs.version }}
       HAS_SIGNING: ${{ secrets.MACOS_CERTIFICATES_P12_BASE64 != '' }}
