@@ -31,7 +31,7 @@ private:
 
     juce::TextButton gridViewButton { "Drum Grid" }, pianoViewButton { "Piano Roll" };
     juce::ComboBox pianoSlotBox, gridBox, barsBox, timeSigBox;
-    juce::ToggleButton snapButton { "Snap" };
+    juce::ToggleButton snapButton { "Snap" }, hearButton { "Hear" };
     juce::TextButton doubleButton { "x2" }, quantizeButton { "Quantize" };
     juce::Slider strengthSlider, swingSlider, velocitySlider;
     juce::Label strengthLabel, swingLabel, velocityLabel;

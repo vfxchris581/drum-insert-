@@ -126,6 +126,10 @@ DrumEditorPanel::DrumEditorPanel (DrumInsertProcessor& p)
     zoomInButton.onClick = [this] { grid.zoomBy (1.25f); };
     zoomOutButton.onClick = [this] { grid.zoomBy (0.8f); };
     mapButton.onClick = [this] { showMapMenu(); };
+    hearButton.setTooltip ("Hear each drum as you click or draw it (plays through the lane's instrument, also when stopped)");
+    hearButton.setToggleState (processor.isAuditionEnabled(), juce::dontSendNotification);
+    hearButton.onClick = [this] { processor.setAuditionEnabled (hearButton.getToggleState()); };
+    addAndMakeVisible (hearButton);
     pasteButton.setTooltip ("Paste at the yellow cursor (click the ruler to move it)");
 
     for (auto* b : { &undoButton, &redoButton, &copyButton, &pasteButton, &duplicateButton, &deleteButton, &clearButton,
@@ -305,6 +309,7 @@ void DrumEditorPanel::resized()
     place (row1, barsBox, 90);
     place (row1, timeSigBox, 72);
     place (row1, doubleButton, 38, 16);
+    place (row1, hearButton, 64, 16);
     place (row1, velocityLabel, 58, 2);
     place (row1, velocitySlider, 150, 16);
     place (row1, zoomOutButton, 30, 2);

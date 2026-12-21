@@ -110,6 +110,9 @@ a phase is only "done" when it has working code **and** automated tests.
   SSD set to separate kick / snare / toms / overheads outputs) can go to Main, any of the
   16 Drum Insert outputs, or Off, using the slot's **Outs** menu. By default every output
   follows the slot, so nothing is ever lost. Routing is saved with the project.
+- **Hear as you edit**: clicking or drawing a hit in the drum grid or piano roll plays that
+  drum immediately through its instrument, even with the transport stopped. Dragging a note
+  onto another drum plays the new drum. Turn it off with **Hear** in the editor toolbar.
 - **MIDI Out**: the rack's **MIDI Out** row sends the drum part to the DAW as MIDI, re-mapped
   for an instrument outside Drum Insert, e.g. SSD5 on another track playing the same part as
   Superior Drummer in slot 1. Choose the source (one slot's part or all), the receiving

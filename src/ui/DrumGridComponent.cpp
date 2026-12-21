@@ -718,6 +718,8 @@ void DrumGridComponent::mouseDown (const juce::MouseEvent& e)
             model.setSelection ({ hit });
 
         const auto* n = gestureDoc.find (hit);
+        auditionRow (rowOf (*n, gestureMap), n->velocity);
+        lastAuditionRow = rowOf (*n, gestureMap);
         anchorId = hit;
         anchorStart = n->start;
         anchorLength = n->length;
@@ -725,6 +727,9 @@ void DrumGridComponent::mouseDown (const juce::MouseEvent& e)
         gesture = onEdge ? Gesture::resize : (e.mods.isAltDown() ? Gesture::copyMove : Gesture::move);
         return;
     }
+
+    if (! e.mods.isShiftDown())
+        auditionRow (downRow, defaultVelocity);   // hear the drum as soon as it's clicked
 
     gesture = e.mods.isShiftDown() ? Gesture::select : Gesture::addPending;
     gestureIds = e.mods.isShiftDown() ? model.getSelection() : NoteIds {};
@@ -764,6 +769,15 @@ void DrumGridComponent::mouseDrag (const juce::MouseEvent& e)
             const auto rawDelta = xToPpq (e.position.x) - downPpq;
             const auto deltaPpq = snapNearest (anchorStart + rawDelta) - anchorStart;
             const auto deltaRows = yToRow (e.position.y) - downRow;
+
+            // Dragging a note onto another drum: hear the new drum.
+            if (const auto anchorRow = juce::jlimit (0, (int) rows.size() - 1, rowOf (*gestureDoc.find (anchorId), gestureMap) + deltaRows);
+                anchorRow != lastAuditionRow)
+            {
+                lastAuditionRow = anchorRow;
+                if (const auto* a = gestureDoc.find (anchorId))
+                    auditionRow (anchorRow, a->velocity);
+            }
 
             auto doc = gestureDoc;
             auto map = gestureMap;
@@ -840,6 +854,17 @@ void DrumGridComponent::mouseDrag (const juce::MouseEvent& e)
         case Gesture::none:
             break;
     }
+}
+
+void DrumGridComponent::auditionRow (int row, int velocity)
+{
+    if (! juce::isPositiveAndBelow (row, (int) rows.size()))
+        return;
+    const auto& r = rows[(size_t) row];
+    if (r.laneUid != 0)
+        processor.auditionLane (r.laneUid, velocity);
+    else
+        processor.auditionSlotNote (r.slot, r.note, velocity);
 }
 
 void DrumGridComponent::mouseUp (const juce::MouseEvent& e)

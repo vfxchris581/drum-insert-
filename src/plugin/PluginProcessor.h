@@ -128,6 +128,16 @@ public:
     bool isTransportPlaying() const noexcept { return transportPlaying.load (std::memory_order_relaxed); }
     double getTransportPpq() const noexcept { return transportPpq.load (std::memory_order_relaxed); }
 
+    // --- Audition -----------------------------------------------------------------------
+    /** Plays one hit right now, even with the transport stopped: used when a note is clicked
+        or drawn in the editor. Goes to the lane's slot, and to MIDI Out when that is on.
+        Message thread only; lock-free hand-over to the audio thread. */
+    void auditionLane (int laneUid, int velocity);
+    void auditionSlotNote (int slot, int note, int velocity, int laneUid = 0);
+    void setAuditionEnabled (bool on) noexcept { auditionEnabled = on; }
+    bool isAuditionEnabled() const noexcept { return auditionEnabled; }
+    static constexpr double auditionSeconds = 0.25;
+
     // --- MIDI output to the DAW ------------------------------------------------------------
     /** Drum Insert can also send its drum part out as MIDI, for an instrument that runs
         elsewhere in the DAW (e.g. SSD5 on another track). The notes come from one slot's lanes
@@ -188,6 +198,15 @@ private:
     std::atomic<bool> midiOutEnabledForAudio { false };
     std::atomic<int> midiOutChannelForAudio { 10 };
     MidiOutSettings midiOut;                 // message thread
+    int midiOutNoteFor (const DrumLane*, int sourceNote) const;   // -1: not sent
+
+    struct Audition { int slot = 0, note = 0, velocity = 0; };
+    static constexpr int auditionCapacity = 64;
+    juce::AbstractFifo auditionFifo { auditionCapacity };
+    std::array<Audition, auditionCapacity> auditionQueue {};
+    struct SoundingAudition { int slot = -1, note = 0, channel = 1, samplesLeft = 0; };
+    std::array<SoundingAudition, auditionCapacity> soundingAuditions {};   // audio thread
+    bool auditionEnabled = true;
     juce::StringArray midiOutUnmatched;      // message thread
     Pattern withMidiOutNotes (const Pattern&);
     std::array<juce::AudioBuffer<float>, (size_t) numAuxOutputs> auxViews;

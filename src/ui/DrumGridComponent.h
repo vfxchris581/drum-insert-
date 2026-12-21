@@ -141,6 +141,8 @@ private:
     double anchorStart = 0.0, anchorLength = 0.0;
     double downPpq = 0.0;
     int downRow = 0;
+    int lastAuditionRow = -1;
+    void auditionRow (int row, int velocity);
     juce::Point<float> downPos, lastVelocityPos;
     juce::Rectangle<float> selectBox;
     bool dragged = false;

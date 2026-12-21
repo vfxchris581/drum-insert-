@@ -255,6 +255,64 @@ void DrumInsertProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
             }
         }
 
+        // 2b. Auditions (notes clicked in the editor), heard even with the transport stopped.
+        for (auto& a : soundingAuditions)
+        {
+            if (a.slot < 0)
+                continue;
+            if (a.samplesLeft < n)
+            {
+                slotMidi[(size_t) a.slot].addEvent (juce::MidiMessage::noteOff (a.channel, a.note),
+                                                    juce::jmax (0, a.samplesLeft));
+                a.slot = -1;
+            }
+            else
+            {
+                a.samplesLeft -= n;
+            }
+        }
+
+        if (start == 0)
+        {
+            const auto ready = auditionFifo.getNumReady();
+            const auto scope = auditionFifo.read (ready);
+            auto take = [&] (int index)
+            {
+                const auto& a = auditionQueue[(size_t) index];
+                const bool toMidiOut = a.slot == midiOutSlot;
+                if (! toMidiOut && modes[(size_t) a.slot] != InstrumentRack::SlotRender::render)
+                    return;
+                if (toMidiOut && ! routing[(size_t) midiOutSlot].acceptsGenerator)
+                    return;
+
+                const auto channel = routing[(size_t) a.slot].channel;
+                auto& out = slotMidi[(size_t) a.slot];
+
+                // Re-hit of a sounding audition: end it first so the instrument re-triggers.
+                for (auto& s : soundingAuditions)
+                    if (s.slot == a.slot && s.note == a.note)
+                    {
+                        out.addEvent (juce::MidiMessage::noteOff (s.channel, s.note), 0);
+                        s.slot = -1;
+                    }
+
+                out.addEvent (juce::MidiMessage::noteOn (channel, a.note, (juce::uint8) a.velocity), 0);
+
+                for (auto& s : soundingAuditions)
+                    if (s.slot < 0)
+                    {
+                        s = { a.slot, a.note, channel, juce::roundToInt (auditionSeconds * currentSampleRate) };
+                        return;
+                    }
+
+                // No room to remember it: end it right away rather than leave it hanging.
+                out.addEvent (juce::MidiMessage::noteOff (channel, a.note), juce::jmin (n - 1, 64));
+            };
+
+            for (int i = 0; i < scope.blockSize1; ++i) take (scope.startIndex1 + i);
+            for (int i = 0; i < scope.blockSize2; ++i) take (scope.startIndex2 + i);
+        }
+
         // 3. Generated drum performance.
         MidiScheduler::BlockContext ctx;
         ctx.isPlaying = playing;
@@ -759,27 +817,7 @@ Pattern DrumInsertProcessor::withMidiOutNotes (const Pattern& p)
 
     const auto& map = editorModel->getMap();
 
-    // Where each source note goes: the layout's note for the lane's role, else the layout entry
-    // with the lane's name; "same" keeps the note as it is.
-    std::optional<InstrumentMap> target;
-    if (midiOut.layoutId == "gm")
-        target = InstrumentMap::generalMidi ({});
-    else if (auto* layout = findKitLayout (midiOut.layoutId))
-        target = layout->toInstrumentMap ({});
-
-    auto outNoteFor = [&] (const DrumLane* lane, int sourceNote) -> int
-    {
-        if (! target.has_value())
-            return sourceNote;
-        if (lane == nullptr)
-            return -1;
-        if (const auto n = target->noteFor (lane->role); n >= 0)
-            return n;
-        for (const auto& e : target->entries)
-            if (e.name.equalsIgnoreCase (lane->name))
-                return e.note;
-        return -1;
-    };
+    auto outNoteFor = [this] (const DrumLane* lane, int sourceNote) { return midiOutNoteFor (lane, sourceNote); };
 
     auto result = p;
     std::vector<PatternNote> notes = p.getNotes();
@@ -818,6 +856,67 @@ Pattern DrumInsertProcessor::withMidiOutNotes (const Pattern& p)
     notes.insert (notes.end(), extra.begin(), extra.end());
     result.setNotes (std::move (notes));
     return result;
+}
+
+int DrumInsertProcessor::midiOutNoteFor (const DrumLane* lane, int sourceNote) const
+{
+    // Where a source note goes: the layout's note for the lane's role, else the layout entry
+    // with the lane's name; "same" keeps the note as it is.
+    std::optional<InstrumentMap> target;
+    if (midiOut.layoutId == "gm")
+        target = InstrumentMap::generalMidi ({});
+    else if (auto* layout = findKitLayout (midiOut.layoutId))
+        target = layout->toInstrumentMap ({});
+
+    if (! target.has_value())
+        return sourceNote;
+    if (lane == nullptr)
+        return -1;
+    if (const auto n = target->noteFor (lane->role); n >= 0)
+        return n;
+    for (const auto& e : target->entries)
+        if (e.name.equalsIgnoreCase (lane->name))
+            return e.note;
+    return -1;
+}
+
+void DrumInsertProcessor::auditionLane (int laneUid, int velocity)
+{
+    if (editorModel == nullptr)
+        return;
+    if (const auto* lane = editorModel->getMap().findLane (laneUid))
+        auditionSlotNote (lane->slot, lane->note, velocity, laneUid);
+}
+
+void DrumInsertProcessor::auditionSlotNote (int slot, int note, int velocity, int laneUid)
+{
+    if (! auditionEnabled || ! juce::isPositiveAndBelow (note, 128))
+        return;
+
+    velocity = juce::jlimit (1, 127, velocity);
+
+    auto push = [this] (int s, int n, int v)
+    {
+        const auto scope = auditionFifo.write (1);
+        if (scope.blockSize1 > 0)
+            auditionQueue[(size_t) scope.startIndex1] = { s, n, v };
+        else if (scope.blockSize2 > 0)
+            auditionQueue[(size_t) scope.startIndex2] = { s, n, v };
+    };
+
+    if (juce::isPositiveAndBelow (slot, numSlots))
+        push (slot, note, velocity);
+
+    // The same hit on MIDI Out, re-mapped, when this slot's part is being sent there.
+    if (midiOut.enabled && (midiOut.sourceSlot < 0 || midiOut.sourceSlot == slot))
+    {
+        const DrumLane* lane = nullptr;
+        if (editorModel != nullptr)
+            lane = laneUid != 0 ? editorModel->getMap().findLane (laneUid)
+                                : editorModel->getMap().findLaneFor (slot, note);
+        if (const auto outNote = midiOutNoteFor (lane, note); outNote >= 0)
+            push (midiOutSlot, outNote, velocity);
+    }
 }
 
 void DrumInsertProcessor::setMidiOutSettings (const MidiOutSettings& s)

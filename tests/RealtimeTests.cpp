@@ -3,6 +3,7 @@
 
 #include "AllocationTracker.h"
 #include "plugin/PluginProcessor.h"
+#include "ui/DrumGridComponent.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <thread>
 
@@ -629,3 +630,156 @@ public:
 };
 
 static MidiOutTests midiOutTests;
+
+//==============================================================================
+namespace
+{
+juce::MouseEvent auditionEvent (juce::Component& c, juce::Point<float> pos, juce::Point<float> downPos)
+{
+    auto source = juce::Desktop::getInstance().getMainMouseSource();
+    const auto now = juce::Time::getCurrentTime();
+    return juce::MouseEvent (source, pos, juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier),
+                             juce::MouseInputSource::defaultPressure, juce::MouseInputSource::defaultOrientation,
+                             juce::MouseInputSource::defaultRotation, juce::MouseInputSource::defaultTiltX,
+                             juce::MouseInputSource::defaultTiltY, &c, &c, now, downPos, now, 1,
+                             pos.getDistanceFrom (downPos) > 3.0f);
+}
+}
+
+class AuditionTests final : public juce::UnitTest
+{
+public:
+    AuditionTests() : juce::UnitTest ("Hearing notes as they are clicked in the editor", "audition") {}
+
+    static std::vector<juce::MidiMessage> sent (Rig& rig, int blocks)
+    {
+        std::vector<juce::MidiMessage> out;
+        for (int b = 0; b < blocks; ++b)
+        {
+            rig.midi.clear();
+            rig.block (false);
+            for (const auto meta : rig.midi)
+                out.push_back (meta.getMessage());
+        }
+        rig.midi.clear();
+        return out;
+    }
+
+    void runTest() override
+    {
+        const auto description = testInstrument();
+
+        beginTest ("Clicking a drum plays it through the slot's instrument at once, with the transport stopped");
+        {
+            Rig rig (48000.0, 256, false);
+            expect (rig.load (0, description));
+            rig.playing = false;
+            for (int i = 0; i < 4; ++i) rig.block (false);
+            expectLessThan (rig.peak(), 1.0e-6f);
+
+            const auto kick = MidiOutTests::laneUid (rig.proc, DrumRole::kick);
+            rig.proc.auditionLane (kick, 100);
+            rig.block (false);
+            expectGreaterThan (rig.peak(), 0.1f, "heard in the very next audio block");
+
+            // It ends by itself after the audition length (0.25 s = 12,000 samples).
+            for (int i = 0; i < 47; ++i) rig.block (false);       // 48 blocks = 12,288 samples
+            rig.block (false);
+            expectLessThan (rig.peak(), 1.0e-6f, "note-off sent, nothing left ringing");
+
+            beginTest ("\"Hear\" off: clicks are silent");
+            rig.proc.setAuditionEnabled (false);
+            rig.proc.auditionLane (kick, 100);
+            rig.block (false);
+            expectLessThan (rig.peak(), 1.0e-6f);
+            rig.proc.setAuditionEnabled (true);
+        }
+
+        beginTest ("Real mouse clicks in the drum grid: new hits and existing notes are heard; dragging to another drum plays that drum");
+        {
+            Rig rig (48000.0, 256, false);
+            rig.playing = false;
+            auto& p = rig.proc;
+            p.setMidiOutSettings ({ true, -1, "same", 10 });      // makes every audition visible as MIDI
+            DrumGridComponent grid (p);
+            grid.setSize (1200, 640);
+
+            const auto& map = p.getEditorModel().getMap();
+            const auto snareUid = MidiOutTests::laneUid (p, DrumRole::snare);
+            const auto snareRow = map.indexOf (snareUid);
+            const auto snareNote = map.findLane (snareUid)->note;
+            const auto pos = juce::Point<float> (grid.ppqToX (1.1) + 3.0f, grid.rowToY (snareRow) + 12.0f);
+
+            grid.mouseDown (auditionEvent (grid, pos, pos));
+            auto events = sent (rig, 1);
+            grid.mouseUp (auditionEvent (grid, pos, pos));
+            expect (! events.empty() && events[0].isNoteOn() && events[0].getNoteNumber() == snareNote,
+                    "snare heard on mouse-down, before the button is released");
+            expectEquals ((int) p.getEditorModel().getDocument().getNotes().size(), 1, "and the hit was added");
+            sent (rig, 60);   // let it end
+
+            // Click the existing note: heard with its own velocity.
+            p.getEditorModel().perform ("vel", [] (DrumDocument& d, DrumMap&)
+            {
+                auto n = d.getNotes()[0]; d.remove ({ n.id }); n.velocity = 77; d.add (n);
+            });
+            const auto onNote = juce::Point<float> (grid.ppqToX (p.getEditorModel().getDocument().getNotes()[0].start) + 3.0f,
+                                                    grid.rowToY (snareRow) + 12.0f);
+            grid.mouseDown (auditionEvent (grid, onNote, onNote));
+            events = sent (rig, 1);
+            expect (! events.empty() && events[0].getNoteNumber() == snareNote && events[0].getVelocity() == 77);
+
+            // Drag it down one row: the drum on that row is heard.
+            const auto nextLane = map.getLanes()[(size_t) snareRow + 1];
+            const auto below = onNote.translated (0.0f, grid.rowToY (snareRow + 1) - grid.rowToY (snareRow));
+            for (int i = 1; i <= 8; ++i)
+                grid.mouseDrag (auditionEvent (grid, onNote + (below - onNote) * ((float) i / 8.0f), onNote));
+            grid.mouseUp (auditionEvent (grid, below, onNote));
+            events = sent (rig, 2);
+            bool heardNext = false;
+            for (auto& m : events)
+                heardNext = heardNext || (m.isNoteOn() && m.getNoteNumber() == nextLane.note);
+            expect (heardNext, "heard " + nextLane.name + " while dragging onto it");
+        }
+
+        beginTest ("Auditions reach MIDI Out re-mapped (SSD5 on another track hears the click too)");
+        {
+            Rig rig (48000.0, 256, false);
+            rig.playing = false;
+            rig.proc.setMidiOutSettings ({ true, -1, "ssd5-original", 10 });
+            rig.proc.auditionLane (MidiOutTests::laneUid (rig.proc, DrumRole::crash1), 110);
+            const auto events = sent (rig, 60);
+            expect (events.size() == 2 && events[0].isNoteOn() && events[0].getNoteNumber() == 55
+                    && events[0].getChannel() == 10 && events[1].isNoteOff() && events[1].getNoteNumber() == 55,
+                    "crash goes out as SSD5's Crash Left Edge (55), then its note-off");
+        }
+
+        beginTest ("Rapid clicking while playing: no allocation, no hanging notes");
+        {
+            Rig rig (48000.0, 128, false);
+            expect (rig.load (0, description));
+            rig.midi.ensureSize (4096);
+            rig.proc.setMidiOutSettings ({ true, -1, "ssd5-original", 10 });
+            denseGroove (rig.proc);
+            for (int i = 0; i < 8; ++i) rig.block (false);
+
+            const auto lanes = rig.proc.getEditorModel().getMap().getLanes();
+            AllocationTracker::reset();
+            for (int i = 0; i < 2000; ++i)
+            {
+                if (i % 3 == 0)
+                    rig.proc.auditionLane (lanes[(size_t) i % lanes.size()].uid, 100);   // message thread side
+                rig.midi.clear();
+                rig.block (true);
+            }
+            expectEquals (AllocationTracker::count(), 0LL);
+
+            rig.playing = false;
+            for (int i = 0; i < 200; ++i) { rig.midi.clear(); rig.block (false); }   // > audition length
+            for (int i = 0; i < 8; ++i) rig.block (false);
+            expectLessThan (rig.peak(), 1.0e-6f, "instrument silent after stop + audition time");
+        }
+    }
+};
+
+static AuditionTests auditionTests;
