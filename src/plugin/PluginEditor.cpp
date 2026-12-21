@@ -11,7 +11,7 @@ namespace
 }
 
 DrumInsertEditor::DrumInsertEditor (DrumInsertProcessor& p)
-    : AudioProcessorEditor (p), processor (p), editorPanel (p), generatorPanel (p), performancePanel (p), libraryPanel (p)
+    : AudioProcessorEditor (p), processor (p), editorPanel (p), generatorPanel (p), fillPanel (p), performancePanel (p), libraryPanel (p)
 {
     setLookAndFeel (&lookAndFeel);
 
@@ -45,7 +45,7 @@ DrumInsertEditor::DrumInsertEditor (DrumInsertProcessor& p)
     midiOutStrip = std::make_unique<MidiOutStrip> (processor);
     rackContent.addAndMakeVisible (*midiOutStrip);
 
-    for (auto* tab : { &rackTab, &editorTab, &generatorTab, &performanceTab, &libraryTab })
+    for (auto* tab : { &rackTab, &editorTab, &generatorTab, &fillsTab, &performanceTab, &libraryTab })
     {
         tab->setRadioGroupId (2001);
         addAndMakeVisible (*tab);
@@ -55,6 +55,8 @@ DrumInsertEditor::DrumInsertEditor (DrumInsertProcessor& p)
     generatorTab.onClick = [this] { showPage (2); };
     performanceTab.onClick = [this] { showPage (3); };
     libraryTab.onClick = [this] { showPage (4); };
+    fillsTab.onClick = [this] { showPage (5); };
+    addChildComponent (fillPanel);
     addChildComponent (libraryPanel);
     libraryPanel.onLoaded = [this] { showPage (1); };
     addChildComponent (editorPanel);
@@ -123,6 +125,8 @@ void DrumInsertEditor::showPage (int page)
     rackViewport.setVisible (page == 0);
     editorPanel.setVisible (page == 1);
     generatorPanel.setVisible (page == 2);
+    fillsTab.setToggleState (page == 5, juce::dontSendNotification);
+    fillPanel.setVisible (page == 5);
     if (page == 1 && editorPanel.getGrid().isShowing())
         editorPanel.getGrid().grabKeyboardFocus();
 }
@@ -356,9 +360,9 @@ void DrumInsertEditor::resized()
 
     auto header = r.removeFromTop (headerH).reduced (margin, 10);
     titleLabel.setBounds (header.removeFromLeft (150));
-    for (auto* tab : { &rackTab, &editorTab, &generatorTab, &performanceTab, &libraryTab })
+    for (auto* tab : { &rackTab, &editorTab, &generatorTab, &fillsTab, &performanceTab, &libraryTab })
     {
-        tab->setBounds (header.removeFromLeft (104));
+        tab->setBounds (header.removeFromLeft (tab == &fillsTab ? 72 : 104));
         header.removeFromLeft (4);
     }
     header.removeFromLeft (12);
@@ -386,6 +390,7 @@ void DrumInsertEditor::resized()
 
     editorPanel.setBounds (r);
     generatorPanel.setBounds (r);
+    fillPanel.setBounds (r);
     performancePanel.setBounds (r);
     libraryPanel.setBounds (r);
     rackViewport.setBounds (r.reduced (margin, margin));

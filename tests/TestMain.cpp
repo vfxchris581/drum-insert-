@@ -59,6 +59,12 @@ static int renderScreenshot (const juce::File& out)
     juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
     ok = snapshot (*editor, out.getSiblingFile (out.getFileNameWithoutExtension() + "-generator.png")) && ok;
 
+    for (auto* child : editor->getChildren())
+        if (auto* b = dynamic_cast<juce::TextButton*> (child); b != nullptr && b->getButtonText() == "Fills")
+            b->triggerClick();
+    juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
+    ok = snapshot (*editor, out.getSiblingFile (out.getFileNameWithoutExtension() + "-fills.png")) && ok;
+
     if (auto* amount = proc.getParameters().getParameter ("hum_amount"))
         amount->setValueNotifyingHost (0.6f);
     for (auto* child : editor->getChildren())

@@ -122,6 +122,10 @@ public:
     document with `groove`. Lanes are found by kit-piece role (preferring `slot`); missing
     kit pieces get a new General MIDI lane on `slot`. Notes outside the range, and notes
     of other parts, are untouched. */
+/** Lane for a kit piece: on `slot` if there is one, else any lane with that role, else a new
+    General MIDI lane on `slot`. Returns 0 if the role has no General MIDI note. */
+int laneForRole (DrumMap&, DrumRole, int slot);
+
 void writeGroove (DrumDocument&, DrumMap&, const GeneratedGroove&, int firstBar, int numBars, int partsMask, int slot);
 
 } // namespace di

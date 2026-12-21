@@ -12,6 +12,7 @@
 #include "../host/PluginScanManager.h"
 #include "../host/InstrumentRecognizer.h"
 #include "Diagnostics.h"
+#include "../generator/FillGenerator.h"
 
 namespace di
 {
@@ -128,6 +129,12 @@ public:
     bool isTransportPlaying() const noexcept { return transportPlaying.load (std::memory_order_relaxed); }
     double getTransportPpq() const noexcept { return transportPpq.load (std::memory_order_relaxed); }
 
+    // --- Fill generator (the "Fills" page) ---------------------------------------------------
+    FillSettings getFillSettings() const { return fillSettings; }
+    void setFillSettings (const FillSettings& s) { fillSettings = s; }
+    /** Writes fills into the editor as one undo step; returns what was written. */
+    std::vector<GeneratedFill> generateFills();
+
     // --- Audition -----------------------------------------------------------------------
     /** Plays one hit right now, even with the transport stopped: used when a note is clicked
         or drawn in the editor. Goes to the lane's slot, and to MIDI Out when that is on.
@@ -207,6 +214,7 @@ private:
     struct SoundingAudition { int slot = -1, note = 0, channel = 1, samplesLeft = 0; };
     std::array<SoundingAudition, auditionCapacity> soundingAuditions {};   // audio thread
     bool auditionEnabled = true;
+    FillSettings fillSettings;
     juce::StringArray midiOutUnmatched;      // message thread
     Pattern withMidiOutNotes (const Pattern&);
     std::array<juce::AudioBuffer<float>, (size_t) numAuxOutputs> auxViews;

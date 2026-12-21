@@ -110,6 +110,13 @@ a phase is only "done" when it has working code **and** automated tests.
   SSD set to separate kick / snare / toms / overheads outputs) can go to Main, any of the
   16 Drum Insert outputs, or Off, using the slot's **Outs** menu. By default every output
   follows the slot, so nothing is ever lost. Routing is saved with the project.
+- **Fills page**: a generator that writes only drum fills, with a live preview before anything
+  is written. Options: 10 fill types (tom run, snare build-up, snare roll, sextuplets, linear,
+  blast fill, tom/kick, flammed toms, syncopated accents, cymbal stabs, or automatic), length
+  (1 beat to 2 bars), note value, toms used and direction, density, intensity, flams,
+  dynamics, kick underneath, ending (crash or china + kick on 1), where (last bar or every
+  2/4/8 bars), what to replace (all, or keep the groove's kick and cymbals), and slot. Each
+  GENERATE is one undo step. **New Variation** gives different fills with the same options.
 - **Hear as you edit**: clicking or drawing a hit in the drum grid or piano roll plays that
   drum immediately through its instrument, even with the transport stopped. Dragging a note
   onto another drum plays the new drum. Turn it off with **Hear** in the editor toolbar.

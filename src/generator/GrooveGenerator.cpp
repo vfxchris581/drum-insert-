@@ -1067,6 +1067,26 @@ GeneratedGroove GrooveGenerator::generate (const GeneratorSettings& settings, in
 }
 
 //==============================================================================
+int laneForRole (DrumMap& map, DrumRole role, int slot)
+{
+    for (const auto& l : map.getLanes())
+        if (l.role == role && l.slot == slot)
+            return l.uid;
+    for (const auto& l : map.getLanes())
+        if (l.role == role)
+            return l.uid;
+
+    const auto gm = DrumMap::generalMidiKit();
+    for (const auto& l : gm.getLanes())
+        if (l.role == role)
+        {
+            auto lane = l;
+            lane.slot = slot;
+            return map.addLane (lane);
+        }
+    return 0;
+}
+
 void writeGroove (DrumDocument& doc, DrumMap& map, const GeneratedGroove& groove, int firstBar, int numBars, int partsMask, int slot)
 {
     const auto barLen = doc.getBarLength();
@@ -1089,28 +1109,7 @@ void writeGroove (DrumDocument& doc, DrumMap& map, const GeneratedGroove& groove
     {
         if (auto it = laneFor.find (role); it != laneFor.end())
             return it->second;
-
-        int uid = 0;
-        for (const auto& l : map.getLanes())
-            if (l.role == role && l.slot == slot) { uid = l.uid; break; }
-        if (uid == 0)
-            for (const auto& l : map.getLanes())
-                if (l.role == role) { uid = l.uid; break; }
-        if (uid == 0)
-        {
-            const auto gm = DrumMap::generalMidiKit();
-            for (const auto& l : gm.getLanes())
-                if (l.role == role)
-                {
-                    auto lane = l;
-                    lane.slot = slot;
-                    uid = map.addLane (lane);
-                    break;
-                }
-        }
-
-        laneFor[role] = uid;
-        return uid;
+        return laneFor[role] = laneForRole (map, role, slot);
     };
 
     std::vector<DrumNote> notes;

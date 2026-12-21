@@ -858,6 +858,17 @@ Pattern DrumInsertProcessor::withMidiOutNotes (const Pattern& p)
     return result;
 }
 
+std::vector<GeneratedFill> DrumInsertProcessor::generateFills()
+{
+    auto s = fillSettings;
+    if (const auto bpm = getTransportBpm(); bpm > 0.0)
+        s.bpm = bpm;
+
+    std::vector<GeneratedFill> written;
+    editorModel->perform ("Generate fills", [&] (DrumDocument& d, DrumMap& m) { written = FillGenerator::write (d, m, s); });
+    return written;
+}
+
 int DrumInsertProcessor::midiOutNoteFor (const DrumLane* lane, int sourceNote) const
 {
     // Where a source note goes: the layout's note for the lane's role, else the layout entry
@@ -968,6 +979,8 @@ void DrumInsertProcessor::getStateInformation (juce::MemoryBlock& dest)
     root.appendChild (editorModel->toValueTree(), nullptr);
     root.appendChild (generator->toValueTree(), nullptr);
 
+    root.appendChild (fillSettings.toValueTree(), nullptr);
+
     juce::ValueTree out ("MIDIOUT");
     out.setProperty ("enabled", midiOut.enabled, nullptr);
     out.setProperty ("source", midiOut.sourceSlot, nullptr);
@@ -993,6 +1006,8 @@ void DrumInsertProcessor::setStateInformation (const void* data, int sizeInBytes
 
     if (auto params = root.getChildWithName (parameters.state.getType()); params.isValid())
         parameters.replaceState (params);
+
+    fillSettings = FillSettings::fromValueTree (root.getChildWithName ("FILLS"));
 
     {
         const auto out = root.getChildWithName ("MIDIOUT");

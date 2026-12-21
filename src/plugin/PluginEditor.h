@@ -4,6 +4,7 @@
 #include "../ui/LookAndFeel.h"
 #include "../ui/SlotStrip.h"
 #include "../ui/MidiOutStrip.h"
+#include "../ui/FillPanel.h"
 #include "../ui/DrumEditorPanel.h"
 #include "../ui/GeneratorPanel.h"
 #include "../ui/PerformancePanel.h"
@@ -50,9 +51,10 @@ private:
     double scanProgress = 0.0;
     juce::ProgressBar scanProgressBar { scanProgress };
 
-    juce::TextButton rackTab { "Instruments" }, editorTab { "Drum Editor" }, generatorTab { "Generator" }, performanceTab { "Performance" }, libraryTab { "Library" };
+    juce::TextButton rackTab { "Instruments" }, editorTab { "Drum Editor" }, generatorTab { "Generator" }, fillsTab { "Fills" }, performanceTab { "Performance" }, libraryTab { "Library" };
     DrumEditorPanel editorPanel;
     GeneratorPanel generatorPanel;
+    FillPanel fillPanel;
     PerformancePanel performancePanel;
     LibraryPanel libraryPanel;
     bool dropHighlight = false;

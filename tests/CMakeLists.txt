@@ -30,7 +30,8 @@ target_sources(DrumInsertTests PRIVATE
     PerformanceTests.cpp
     LibraryTests.cpp
     AllocationTracker.cpp
-    RealtimeTests.cpp)
+    RealtimeTests.cpp
+    FillTests.cpp)
 target_include_directories(DrumInsertTests PRIVATE "${PROJECT_SOURCE_DIR}/src")
 target_compile_definitions(DrumInsertTests PRIVATE
     ${DRUM_INSERT_COMPILE_DEFINITIONS}
