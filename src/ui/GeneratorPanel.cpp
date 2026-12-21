@@ -17,7 +17,68 @@ namespace
         "Dynamic range: accented vs. unaccented hits",
         "How much the bars of a phrase differ from each other"
     };
+
+    // Menu order; item id = enum value + 1.
+    void addSubdivisionItems (juce::ComboBox& box)
+    {
+        using S = BarSubdivision;
+        auto add = [&box] (std::initializer_list<S> values)
+        {
+            for (auto v : values) box.addItem (toString (v), (int) v + 1);
+        };
+        add ({ S::automatic });
+        box.addSectionHeading ("Straight");
+        add ({ S::whole, S::half, S::quarter, S::eighth, S::sixteenth, S::thirtySecond });
+        box.addSectionHeading ("Triplets");
+        add ({ S::halfTriplet, S::quarterTriplet, S::eighthTriplet, S::sixteenthTriplet });
+        box.addSectionHeading ("Odd groupings");
+        add ({ S::quintuplet, S::septuplet });
+        box.addSectionHeading ("Dotted");
+        add ({ S::dottedQuarter, S::dottedEighth });
+    }
 }
+
+/** "Bar 3  [8th-note triplets v]  Backbeat - crash on one". */
+class GeneratorPanel::BarRow final : public juce::Component
+{
+public:
+    explicit BarRow (GeneratorPanel& p) : panel (p)
+    {
+        addSubdivisionItems (box);
+        box.setTooltip ("Note value this bar is built on. Auto lets the style decide.");
+        box.onChange = [this] { panel.generator.setBarSubdivision (bar, (BarSubdivision) (box.getSelectedId() - 1)); };
+        name.setFont (juce::FontOptions (13.0f, juce::Font::bold));
+        info.setFont (juce::FontOptions (13.0f));
+        info.setMinimumHorizontalScale (0.8f);
+        for (auto* c : std::initializer_list<juce::Component*> { &name, &box, &info })
+            addAndMakeVisible (*c);
+    }
+
+    void update (int newBar)
+    {
+        bar = newBar;
+        name.setText ("Bar " + juce::String (bar + 1), juce::dontSendNotification);
+        box.setSelectedId ((int) panel.generator.getBarSubdivision (bar) + 1, juce::dontSendNotification);
+        const auto text = panel.describeBar (bar);
+        info.setText (text, juce::dontSendNotification);
+        info.setTooltip (text);
+    }
+
+    void resized() override
+    {
+        auto r = getLocalBounds().reduced (6, 2);
+        name.setBounds (r.removeFromLeft (58));
+        box.setBounds (r.removeFromLeft (juce::jmin (210, r.getWidth() / 2)));
+        r.removeFromLeft (6);
+        info.setBounds (r);
+    }
+
+private:
+    GeneratorPanel& panel;
+    int bar = 0;
+    juce::Label name, info;
+    juce::ComboBox box;
+};
 
 GeneratorPanel::GeneratorPanel (DrumInsertProcessor& p)
     : processor (p), generator (p.getGenerator())
@@ -120,30 +181,49 @@ GeneratorPanel::GeneratorPanel (DrumInsertProcessor& p)
     planLabel.setFont (juce::FontOptions (13.0f, juce::Font::bold));
     planLabel.setColour (juce::Label::textColourId, colours::textDim);
     addAndMakeVisible (planLabel);
-    planView.setMultiLine (true);
-    planView.setReadOnly (true);
-    planView.setCaretVisible (false);
-    planView.setColour (juce::TextEditor::backgroundColourId, colours::panel);
-    planView.setColour (juce::TextEditor::outlineColourId, colours::outline);
-    planView.setColour (juce::TextEditor::textColourId, colours::text);
-    planView.setFont (juce::FontOptions (13.0f));
+    planView.setModel (this);
+    planView.setRowHeight (30);
+    planView.setOutlineThickness (1);
+    planView.setColour (juce::ListBox::backgroundColourId, colours::panel);
+    planView.setColour (juce::ListBox::outlineColourId, colours::outline);
     addAndMakeVisible (planView);
+
+    allBarsLabel.setText ("All bars", juce::dontSendNotification);
+    allBarsLabel.setColour (juce::Label::textColourId, colours::textDim);
+    addSubdivisionItems (allBarsBox);
+    allBarsBox.setTextWhenNothingSelected ("Mixed");
+    allBarsBox.setTooltip ("Set the same note value for every bar");
+    allBarsBox.onChange = [this]
+    {
+        if (allBarsBox.getSelectedId() > 0)
+            generator.setAllBarSubdivisions ((BarSubdivision) (allBarsBox.getSelectedId() - 1));
+    };
+    addAndMakeVisible (allBarsLabel);
+    addAndMakeVisible (allBarsBox);
+    setupCombo (voiceBox, voiceLabel, "Played by", "gen_sub_voice", voiceAttachment);
+    voiceBox.setTooltip ("Which drums play every note of the chosen value. Auto: 16ths and faster on the kick, slower values on the "
+                         "cymbal, blast bars split it between the hands and feet.");
 
     seedLabel.setColour (juce::Label::textColourId, colours::textDim);
     seedLabel.setJustificationType (juce::Justification::centredRight);
     addAndMakeVisible (seedLabel);
 
     generator.addChangeListener (this);
+    processor.getEditorModel().addChangeListener (this);   // loop length
     refresh();
 }
 
 GeneratorPanel::~GeneratorPanel()
 {
+    processor.getEditorModel().removeChangeListener (this);
     generator.removeChangeListener (this);
+    planView.setModel (nullptr);
 }
 
-void GeneratorPanel::changeListenerCallback (juce::ChangeBroadcaster*)
+void GeneratorPanel::changeListenerCallback (juce::ChangeBroadcaster* source)
 {
+    if (source == &processor.getEditorModel() && processor.getEditorModel().getDocument().getNumBars() == numBarsShown)
+        return;
     refresh();
 }
 
@@ -166,23 +246,48 @@ void GeneratorPanel::refresh()
     slotBox.setSelectedId (generator.getTargetSlot() + 1, juce::dontSendNotification);
     seedLabel.setText ("Variation #" + juce::String (generator.getSeed()), juce::dontSendNotification);
 
-    juce::String text;
-    const auto& plan = generator.getLastPlan();
-    if (plan.empty())
-        text = "Press GENERATE. The groove is written into the Drum Editor, where every hit can be edited.";
-    for (size_t i = 0; i < plan.size(); ++i)
+    numBarsShown = juce::jmin (GeneratorController::maxSubdivisionBars, processor.getEditorModel().getDocument().getNumBars());
+    bool same = true;
+    for (int b = 1; b < numBarsShown; ++b)
+        same = same && generator.getBarSubdivision (b) == generator.getBarSubdivision (0);
+    allBarsBox.setSelectedId (same ? (int) generator.getBarSubdivision (0) + 1 : 0, juce::dontSendNotification);
+    planView.updateContent();
+    for (int b = 0; b < numBarsShown; ++b)
+        if (auto* row = dynamic_cast<BarRow*> (planView.getComponentForRowNumber (b)))
+            row->update (b);
+}
+
+juce::Component* GeneratorPanel::refreshComponentForRow (int row, bool, juce::Component* existing)
+{
+    if (! juce::isPositiveAndBelow (row, numBarsShown))
     {
-        text << "Bar " << (generator.getLastFirstBar() + (int) i + 1) << ":  " << toString (plan[i].type);
-        if (plan[i].crashOnOne) text << "  - crash on one";
-        if (plan[i].fill)
-        {
-            const auto beat = plan[i].fillStartPpq + 1.0;
-            text << "  - fill from beat " << (std::abs (beat - std::round (beat)) < 1.0e-6 ? juce::String ((int) std::round (beat))
-                                                                                         : juce::String (beat, 2));
-        }
-        text << "\n";
+        delete existing;
+        return nullptr;
     }
-    planView.setText (text, false);
+    auto* r = existing != nullptr ? static_cast<BarRow*> (existing) : new BarRow (*this);
+    r->update (row);
+    return r;
+}
+
+juce::String GeneratorPanel::describeBar (int bar) const
+{
+    const auto& plan = generator.getLastPlan();
+    const auto index = bar - generator.getLastFirstBar();
+    const auto chosen = generator.getBarSubdivision (bar);
+
+    if (! juce::isPositiveAndBelow (index, (int) plan.size()) || plan[(size_t) index].subdivision != chosen)
+        return chosen == BarSubdivision::automatic && plan.empty() ? juce::String ("Press GENERATE") : juce::String ("Press GENERATE to apply");
+
+    const auto& p = plan[(size_t) index];
+    juce::String text = toString (p.type);
+    if (p.crashOnOne) text << "  - crash on one";
+    if (p.fill)
+    {
+        const auto beat = p.fillStartPpq + 1.0;
+        text << "  - fill from beat " << (std::abs (beat - std::round (beat)) < 1.0e-6 ? juce::String ((int) std::round (beat))
+                                                                                     : juce::String (beat, 2));
+    }
+    return text;
 }
 
 void GeneratorPanel::paint (juce::Graphics& g)
@@ -263,7 +368,13 @@ void GeneratorPanel::resized()
     liveButton.setBounds (row (26));
     liveNote.setBounds (row (34));
 
-    planLabel.setBounds (row (20));
+    line = row (28);
+    planLabel.setBounds (line.removeFromLeft (112));
+    voiceBox.setBounds (line.removeFromRight (juce::jmin (140, line.getWidth() / 4)));
+    voiceLabel.setBounds (line.removeFromRight (74));
+    line.removeFromRight (8);
+    allBarsLabel.setBounds (line.removeFromLeft (62));
+    allBarsBox.setBounds (line);
     planView.setBounds (r);
 }
 

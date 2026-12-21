@@ -27,6 +27,38 @@ juce::String toString (BarType t)
     return names[(int) t];
 }
 
+juce::String toString (BarSubdivision v)
+{
+    static const char* names[] = { "Auto", "Whole notes", "Half notes", "Quarter notes", "8th notes", "16th notes", "32nd notes",
+                                   "Half-note triplets", "Quarter-note triplets", "8th-note triplets", "16th triplets (sextuplets)",
+                                   "Quintuplets (5 per beat)", "Septuplets (7 per beat)", "Dotted quarters", "Dotted 8ths" };
+    static_assert (std::size (names) == numBarSubdivisions);
+    return names[(int) v];
+}
+
+double noteLength (BarSubdivision v)
+{
+    switch (v)
+    {
+        case BarSubdivision::automatic:        return 0.0;
+        case BarSubdivision::whole:            return 4.0;
+        case BarSubdivision::half:             return 2.0;
+        case BarSubdivision::quarter:          return 1.0;
+        case BarSubdivision::eighth:           return 0.5;
+        case BarSubdivision::sixteenth:        return 0.25;
+        case BarSubdivision::thirtySecond:     return 0.125;
+        case BarSubdivision::halfTriplet:      return 4.0 / 3.0;
+        case BarSubdivision::quarterTriplet:   return 2.0 / 3.0;
+        case BarSubdivision::eighthTriplet:    return 1.0 / 3.0;
+        case BarSubdivision::sixteenthTriplet: return 1.0 / 6.0;
+        case BarSubdivision::quintuplet:       return 1.0 / 5.0;
+        case BarSubdivision::septuplet:        return 1.0 / 7.0;
+        case BarSubdivision::dottedQuarter:    return 1.5;
+        case BarSubdivision::dottedEighth:     return 0.75;
+    }
+    return 0.0;
+}
+
 int partOf (DrumRole r)
 {
     switch (categoryOf (r))
@@ -954,6 +986,165 @@ void generateFill (BarContext& c, Rng& r)
     }
 }
 
+//==============================================================================
+/** Number of notes of length `d` that start inside the bar. The grid restarts on every bar. */
+int gridSize (double barLength, double d) { return juce::jmax (1, (int) std::ceil (barLength / d - 1.0e-6)); }
+
+/** A bar with a chosen note value. Every hit sits on that value's grid (so triplets never
+    clash with 16ths), and one voice plays all of it. The bar type still shapes the pattern. */
+void generateSubdivided (BarContext& c, Rng& r)
+{
+    const auto& m = c.m;
+    const auto& s = c.s;
+    const auto t = c.plan.type;
+    const auto d = noteLength (c.plan.subdivision);
+    const auto n = gridSize (m.barLength, d);
+    const double bpm = s.bpm > 0.0 ? s.bpm : 160.0;
+    const bool coarse = d >= 0.6;              // slower than 8th triplets
+
+    auto pos = [d] (int k) { return k * d; };
+    auto gridIndex = [&] (double p)            // grid note at p, or -1
+    {
+        const auto k = (int) std::lround (p / d);
+        return k < n && std::abs (pos (k) - p) < 1.0e-6 ? k : -1;
+    };
+
+    std::vector<bool> pulse ((size_t) n, false), mainSnare ((size_t) n, false);
+    for (auto g : m.groups)
+        if (const auto k = gridIndex (g * m.step); k >= 0)
+            pulse[(size_t) k] = true;
+
+    // Main snare: the backbeats that exist on this grid, else beat 3, else the note nearest to it.
+    bool anySnare = false;
+    auto snareOnStep = [&] (int step)
+    {
+        if (const auto k = gridIndex (step * m.step); k > 0)
+            mainSnare[(size_t) k] = anySnare = true;
+    };
+    if (! isSlow (t) && t != BarType::djentPolyrhythm)
+        for (auto b : backbeatSteps (m)) snareOnStep (b);
+    if (! anySnare)
+        snareOnStep (halfTimeStep (m));
+    if (! anySnare && n > 1)
+        mainSnare[(size_t) juce::jlimit (1, n - 1, (int) std::lround (halfTimeStep (m) * m.step / d))] = true;
+
+    // Who plays every note.
+    bool leadKick = false, leadCymbal = false, leadSnare = false;
+    const bool blastPattern = s.subdivisionVoice == SubdivisionVoice::automatic && (isBlast (t) || t == BarType::skank) && n > 1;
+    switch (s.subdivisionVoice)
+    {
+        case SubdivisionVoice::kick:           leadKick = true; break;
+        case SubdivisionVoice::cymbals:        leadCymbal = true; break;
+        case SubdivisionVoice::snare:          leadSnare = true; break;
+        case SubdivisionVoice::kickAndCymbals: leadKick = leadCymbal = true; break;
+        case SubdivisionVoice::automatic:
+            // 16ths and faster belong to the feet, slower values to the cymbal hand.
+            leadKick = d < 0.26 && s.doubleBass > 0.02;
+            leadCymbal = ! leadKick;
+            break;
+    }
+
+    // A cymbal hand that isn't leading plays the fastest even part of the grid one hand can keep up.
+    const auto perQuarter = 1.0 / d;
+    const bool evenPerQuarter = std::abs (perQuarter - std::round (perQuarter)) < 1.0e-6;
+    int cymbalStride = 1;
+    if (evenPerQuarter)
+    {
+        const auto q = (int) std::lround (perQuarter);
+        const auto limit = s.cymbalActivity < 0.33 ? 3.5 : 8.0;     // notes per second
+        while (cymbalStride < q && (q % cymbalStride != 0 || q / cymbalStride * bpm / 60.0 > limit))
+            ++cymbalStride;
+    }
+
+    // Kick figure for bars where the feet don't run: composed per phrase, like the other grooves.
+    Rng motif (s.seed, sMotif, c.phrase, 4000 + (int) c.plan.subdivision);
+    const auto density = (0.2 + 0.35 * s.intensity + 0.15 * s.complexity) * (0.4 + 1.2 * s.kickDensity);
+
+    Rng choice (s.seed, sCymbal, c.phrase, (int) t);
+    const auto cym = chooseCymbal (c, choice);
+    const auto noteLen = juce::jmin (d, 1.0);
+
+    // One cymbal accent on a later pulse, different per bar.
+    int accentAt = -1;
+    if (c.barInPhrase > 0 && r.chance ((0.25 + 0.45 * s.cymbalActivity) * s.variation))
+        accentAt = gridIndex (m.groups[(size_t) r.nextInt ((int) m.groups.size())] * m.step);
+
+    for (int k = 0; k < n; ++k)
+    {
+        const auto p = pos (k);
+        const bool isPulse = pulse[(size_t) k] || k == 0, isMain = mainSnare[(size_t) k], even = k % 2 == 0;
+        const bool motifHit = motif.chance (density * (isPulse ? 1.5 : 0.8));   // always drawn: keeps the figure stable
+        const bool ghost = r.chance (s.ghostNotes * 0.3);
+        const bool fill = inFill (c, p);
+        bool kick = false, snare = false, cymbal = false;
+
+        if (blastPattern)
+        {
+            switch (t)
+            {
+                case BarType::hammerBlast:  kick = snare = true; cymbal = k % cymbalStride == 0; break;
+                case BarType::bombBlast:    kick = true; snare = even; cymbal = k % cymbalStride == 0; break;
+                case BarType::gravityBlast: snare = true; kick = isPulse; cymbal = k % cymbalStride == 0; break;
+                default:                    kick = cymbal = even; snare = ! even; break;   // traditional, skank
+            }
+        }
+        else
+        {
+            kick = leadKick || k == 0 || (! isMain && (coarse || motifHit));
+            cymbal = leadCymbal || k % cymbalStride == 0;
+            snare = leadSnare || isMain;
+        }
+
+        if (kick && (! fill || leadKick || (blastPattern && t != BarType::gravityBlast)))
+            add (c, DrumRole::kick, p, kickVelocity (r, s, leadKick ? 104 : 108, isPulse ? 0.5 : (even ? 0.1 : -0.2)), noteLen);
+
+        if (fill)
+            continue;
+
+        if (snare)
+        {
+            const bool accent = blastPattern ? isPulse : isMain;
+            add (c, DrumRole::snare, p, snareVelocity (r, s, accent ? 116 : (blastPattern ? 102 : 72), accent ? 0.7 : 0.0), noteLen);
+        }
+        else if (ghost && ! blastPattern && ! kick && ! isPulse && d < 0.6)
+        {
+            add (c, DrumRole::snare, p, snareVelocity (r, s, 32, -0.2), noteLen);
+        }
+
+        if (cymbal || k == accentAt || (k == 0 && c.plan.crashOnOne))
+        {
+            auto role = cym;
+            if (cym == DrumRole::ride && ((s.ridePattern == RidePattern::bellAndBow && isPulse)
+                                          || (s.ridePattern == RidePattern::bellOffBeats && ! isPulse)))
+                role = DrumRole::rideBell;
+            const bool crash = k == 0 && c.plan.crashOnOne;
+            if (k == accentAt) role = cym != DrumRole::china && r.chance (0.3 + 0.6 * s.china) ? DrumRole::china : DrumRole::crash2;
+            if (crash)         role = DrumRole::crash1;
+            add (c, role, p, crash ? velocity (r, s, 122, 0.8)
+                                   : velocity (r, s, cym == DrumRole::hihatClosed ? 96 : 104, isPulse ? 0.5 : (even ? 0.0 : -0.3)), noteLen);
+        }
+    }
+
+    if (! c.plan.fill)
+        return;
+
+    // Fill on the same grid: down the toms, a snare build, or toms with kicks between.
+    const int first = juce::jmax (0, (int) std::ceil (c.fillStart / d - 1.0e-6));
+    const DrumRole toms[] = { DrumRole::tom1, DrumRole::tom2, DrumRole::tom3, DrumRole::floorTom1, DrumRole::floorTom2 };
+    const int type = r.nextInt (3), count = n - first;
+    for (int k = first; k < n; ++k)
+    {
+        const auto i = k - first;
+        const auto progress = count <= 1 ? 1.0 : (double) i / (count - 1);
+        auto drum = toms[juce::jmin (4, (int) (progress * 4.999))];
+        if (type == 1 && i < count - 2)
+            drum = DrumRole::snare;
+        if (type == 2 && i % 2 == 1 && ! leadKick && ! blastPattern)
+            drum = DrumRole::kick;
+        add (c, drum, pos (k), velocity (r, s, 92 + (int) (20 * progress), pulse[(size_t) k] ? 0.4 : 0.0), noteLen);
+    }
+}
+
 } // namespace
 
 //==============================================================================
@@ -1022,6 +1213,12 @@ std::vector<BarPlan> GrooveGenerator::plan (const GeneratorSettings& settings, i
             }
         }
 
+        // A bar on its own note value: the fill needs at least one of those notes to play.
+        p.subdivision = s.subdivisionFor (b);
+        if (const auto d = noteLength (p.subdivision); d > 0.0 && p.fill
+            && (gridSize (meter.barLength, d) - 1) * d < p.fillStartPpq - 1.0e-6)
+            p.fill = false;
+
         if (b >= firstBar)
             plans.push_back (p);
     }
@@ -1050,6 +1247,13 @@ GeneratedGroove GrooveGenerator::generate (const GeneratorSettings& settings, in
         c.out = &result.hits;
         c.partsMask = parts::all;   // generate everything (kick feeds the cymbals), filter at the end
         c.fillStart = c.plan.fill ? c.plan.fillStartPpq : 1.0e9;
+
+        if (c.plan.subdivision != BarSubdivision::automatic)
+        {
+            Rng sub (s.seed, 10, bar);
+            generateSubdivided (c, sub);
+            continue;
+        }
 
         Rng kick (s.seed, sKick, bar), snare (s.seed, sSnare, bar), cym (s.seed, sCymbal, bar), fill (s.seed, sFill, bar, 1);
         generateKick (c, kick);

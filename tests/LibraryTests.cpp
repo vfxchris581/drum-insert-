@@ -120,11 +120,15 @@ public:
 
             set ("gen_style", 10.0f); set ("gen_intensity", 87.0f); set ("gen_burst_len", 7.0f);
             set ("gen_crash", 3.0f); set ("hum_amount", 33.0f); set ("hum_snare_feel", -4.5f); set ("gen_live", 1.0f);
+            proc.getGenerator().setBarSubdivision (2, BarSubdivision::quintuplet);
             expect (proc.savePreset ("Djent wall").wasOk());
+            proc.getGenerator().setAllBarSubdivisions (BarSubdivision::half);
 
             set ("gen_style", 0.0f); set ("gen_intensity", 10.0f); set ("gen_burst_len", 2.0f);
             set ("gen_crash", 0.0f); set ("hum_amount", 0.0f); set ("hum_snare_feel", 0.0f); set ("gen_live", 0.0f);
             expect (proc.loadPreset (proc.getLibrary().list (LibraryKind::preset)[0].file).wasOk());
+            expect (proc.getGenerator().getBarSubdivision (2) == BarSubdivision::quintuplet
+                    && proc.getGenerator().getBarSubdivision (0) == BarSubdivision::automatic, "note value per bar is part of the preset");
 
             expectWithinAbsoluteError (get ("gen_style"), 10.0f, 0.01f);
             expectWithinAbsoluteError (get ("gen_intensity"), 87.0f, 0.01f);

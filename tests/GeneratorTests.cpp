@@ -4,6 +4,8 @@
 #include "generator/GeneratorController.h"
 #include "plugin/PluginProcessor.h"
 #include <map>
+#include <set>
+#include <algorithm>
 
 using namespace di;
 
@@ -445,5 +447,174 @@ public:
     }
 };
 
+//==============================================================================
+class BarSubdivisionTests final : public juce::UnitTest
+{
+public:
+    BarSubdivisionTests() : juce::UnitTest ("Note value per bar", "subdivisions") {}
+
+    /** Distinct start positions in a bar, relative to its start. */
+    static std::vector<double> onsets (const GeneratedGroove& g, int bar, int roleMask = parts::all)
+    {
+        std::vector<double> v;
+        const auto from = bar * g.barLength;
+        for (const auto& h : g.hits)
+            if ((partOf (h.role) & roleMask) != 0 && h.start >= from - 1.0e-9 && h.start < from + g.barLength - 1.0e-9)
+                v.push_back (h.start - from);
+        std::sort (v.begin(), v.end());
+        v.erase (std::unique (v.begin(), v.end(), [] (double a, double b) { return std::abs (a - b) < 1.0e-9; }), v.end());
+        return v;
+    }
+
+    static GeneratorSettings all (BarSubdivision v)
+    {
+        GeneratorSettings s;
+        s.barSubdivisions.assign (16, v);
+        return s;
+    }
+
+    void runTest() override
+    {
+        using S = BarSubdivision;
+
+        beginTest ("Notes per 4/4 bar match standard notation");
+        {
+            const std::pair<S, int> expected[] = {
+                { S::whole, 1 }, { S::half, 2 }, { S::quarter, 4 }, { S::eighth, 8 }, { S::sixteenth, 16 }, { S::thirtySecond, 32 },
+                { S::halfTriplet, 3 }, { S::quarterTriplet, 6 }, { S::eighthTriplet, 12 }, { S::sixteenthTriplet, 24 },
+                { S::quintuplet, 20 }, { S::septuplet, 28 }, { S::dottedQuarter, 3 }, { S::dottedEighth, 6 } };
+            expectEquals ((int) std::size (expected), numBarSubdivisions - 1);
+
+            for (const auto& [value, count] : expected)
+                for (int style = 0; style < numMetalStyles; ++style)
+                    for (int seed = 1; seed <= 3; ++seed)
+                    {
+                        auto s = all (value);
+                        s.style = (MetalStyle) style;
+                        s.seed = seed;
+                        const auto g = GrooveGenerator::generate (s, 4, 4, 0, 4);
+                        for (int bar = 0; bar < 4; ++bar)
+                        {
+                            const auto on = onsets (g, bar);
+                            expectEquals ((int) on.size(), count, toString (value) + ", " + metalStyleNames()[style]);
+                            for (size_t k = 0; k < on.size(); ++k)
+                                expectWithinAbsoluteError (on[k], (double) k * noteLength (value), 1.0e-9);
+                        }
+                    }
+        }
+
+        beginTest ("Every meter, extreme knob and voice: on the grid, inside the bar, no doubled hits");
+        {
+            int offGrid = 0, outside = 0, doubled = 0, incomplete = 0;
+            for (int v = 1; v < numBarSubdivisions; ++v)
+                for (auto meter : { std::pair<int, int> { 3, 4 }, { 5, 4 }, { 6, 8 }, { 7, 8 }, { 11, 8 }, { 15, 16 } })
+                    for (double knob : { 0.0, 1.0 })
+                        for (int voice = 0; voice <= 4; ++voice)
+                        {
+                            auto s = all ((S) v);
+                            s.style = (MetalStyle) (v % numMetalStyles);
+                            s.intensity = s.doubleBass = s.blasts = s.fills = s.complexity = s.ghostNotes = s.cymbalActivity = s.variation = knob;
+                            s.subdivisionVoice = (SubdivisionVoice) voice;
+                            const auto g = GrooveGenerator::generate (s, meter.first, meter.second, 0, 4);
+                            const auto d = noteLength ((S) v);
+                            std::set<std::pair<int, long long>> seen;
+                            for (const auto& h : g.hits)
+                            {
+                                if (h.start < -1.0e-9 || h.start >= 4 * g.barLength - 1.0e-9) ++outside;
+                                const auto inBar = h.start - std::floor (h.start / g.barLength + 1.0e-9) * g.barLength;
+                                if (std::abs (inBar / d - std::round (inBar / d)) > 1.0e-6) ++offGrid;
+                                if (! seen.insert ({ (int) h.role, std::llround (h.start * 1.0e6) }).second) ++doubled;
+                            }
+                            for (int bar = 0; bar < 4; ++bar)
+                                if ((int) onsets (g, bar).size() != (int) std::ceil (g.barLength / d - 1.0e-6)) ++incomplete;
+                        }
+            expectEquals (offGrid, 0);
+            expectEquals (outside, 0);
+            expectEquals (doubled, 0);
+            expectEquals (incomplete, 0);
+        }
+
+        beginTest ("Each bar has its own value; Auto bars are exactly what they were before");
+        {
+            GeneratorSettings s;
+            s.style = MetalStyle::black;
+            s.fills = 0.0;
+            const auto plain = GrooveGenerator::generate (s, 4, 4, 0, 4);
+            s.barSubdivisions = { S::automatic, S::eighthTriplet, S::automatic, S::quintuplet };
+            const auto g = GrooveGenerator::generate (s, 4, 4, 0, 4);
+            expectEquals (fingerprint (g, 0, 4), fingerprint (plain, 0, 4));
+            expectEquals ((int) onsets (g, 1).size(), 12);
+            expectEquals (fingerprint (g, 8, 12), fingerprint (plain, 8, 12));
+            expectEquals ((int) onsets (g, 3).size(), 20);
+            expect (g.bars[1].subdivision == S::eighthTriplet && g.bars[2].subdivision == S::automatic);
+
+            // Bars are counted from the loop start, also when only a range is generated.
+            const auto part = GrooveGenerator::generate (s, 4, 4, 3, 1);
+            expectEquals ((int) onsets (part, 0).size(), 20);
+        }
+
+        beginTest ("Played by: that voice plays every note; the backbeat stays");
+        {
+            auto s = all (S::sixteenth);
+            s.style = MetalStyle::heavy;
+            s.blasts = s.fills = 0.0;
+            s.feel = GrooveFeel::normal;
+            const std::pair<SubdivisionVoice, int> voices[] = { { SubdivisionVoice::kick, parts::kick },
+                { SubdivisionVoice::cymbals, parts::cymbals }, { SubdivisionVoice::snare, parts::snare },
+                { SubdivisionVoice::kickAndCymbals, parts::kick }, { SubdivisionVoice::kickAndCymbals, parts::cymbals } };
+            for (const auto& [voice, mask] : voices)
+            {
+                s.subdivisionVoice = voice;
+                const auto g = GrooveGenerator::generate (s, 4, 4, 0, 1);
+                expectEquals ((int) onsets (g, 0, mask).size(), 16);
+                expect (countRole (g, DrumRole::snare, 1.0, 1.1) == 1 && countRole (g, DrumRole::snare, 3.0, 3.1) == 1, "snare on 2 and 4");
+            }
+            s.subdivisionVoice = SubdivisionVoice::automatic;
+            s.doubleBass = 0.0;
+            expectLessThan ((int) onsets (GrooveGenerator::generate (s, 4, 4, 0, 1), 0, parts::kick).size(), 16,
+                            "Double bass knob at 0 still means no double bass");
+        }
+
+        beginTest ("Controller: Live applies a change at once, otherwise it waits for Generate; saved in projects and presets");
+        {
+            DrumInsertProcessor proc;
+            auto& gen = proc.getGenerator();
+            auto& doc = proc.getEditorModel();
+            gen.generate();
+            const auto before = doc.copyDocument();
+            gen.setBarSubdivision (1, S::eighthTriplet);
+            gen.flushLiveUpdates();
+            expect (doc.getDocument() == before, "Live off: notes untouched");
+
+            proc.getParameters().getParameter ("gen_live")->setValueNotifyingHost (1.0f);
+            gen.setBarSubdivision (1, S::septuplet);
+            gen.flushLiveUpdates();
+            std::set<long long> starts;
+            for (const auto& n : doc.getDocument().getNotes())
+                if (n.start >= 4.0 - 1.0e-9 && n.start < 8.0 - 1.0e-9)
+                    starts.insert (std::llround (n.start * 1.0e6));
+            expectEquals ((int) starts.size(), 28, "bar 2 is septuplets in the editor");
+            doc.undo();
+            expect (doc.getDocument() == before, "one undo step");
+
+            juce::MemoryBlock state;
+            proc.getStateInformation (state);
+            DrumInsertProcessor other;
+            other.setStateInformation (state.getData(), (int) state.getSize());
+            expect (other.getGenerator().getBarSubdivision (1) == S::septuplet);
+            expect (other.getGenerator().getBarSubdivision (0) == S::automatic);
+            other.getGenerator().flushLiveUpdates();
+            expect (other.getEditorModel().getDocument() == doc.getDocument(), "opening a project never regenerates");
+
+            gen.setAllBarSubdivisions (S::quarter);
+            expect (gen.getBarSubdivision (0) == S::quarter && gen.getBarSubdivision (200) == S::quarter);
+            gen.setBarSubdivisionsText ("3,99,-1,x,14");
+            expect (gen.getBarSubdivision (0) == S::quarter && gen.getBarSubdivision (1) == S::automatic
+                    && gen.getBarSubdivision (2) == S::automatic && gen.getBarSubdivision (4) == S::dottedEighth, "bad saved values fall back to Auto");
+        }
+    }
+};
+
+static BarSubdivisionTests barSubdivisionTests;
 static GeneratorTests generatorTests;
 static GeneratorControllerTests generatorControllerTests;

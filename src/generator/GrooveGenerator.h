@@ -21,6 +21,24 @@ enum class KickSubdivision { automatic = 0, sixteenths, sixteenthTriplets, eight
 enum class RidePattern { automatic = 0, quarters, eighths, sixteenths, bellOffBeats, bellAndBow };
 enum class CrashPlacement { phraseStarts = 0, everyBar, everyTwoBars, sectionChanges, off };
 
+/** Note value a single bar is built on. Automatic: the style decides, as before. Lengths follow
+    standard notation: each straight value halves the one before; a tuplet fits N even notes
+    into its usual space (triplet 3 in 2, quintuplet 5 in 4, sextuplet 6 in 4, septuplet 7 in 4).
+    The numbers are saved in projects: append only. */
+enum class BarSubdivision
+{
+    automatic = 0, whole, half, quarter, eighth, sixteenth, thirtySecond,
+    halfTriplet, quarterTriplet, eighthTriplet, sixteenthTriplet,
+    quintuplet, septuplet, dottedQuarter, dottedEighth
+};
+inline constexpr int numBarSubdivisions = 15;
+juce::String toString (BarSubdivision);
+/** Length of one note in quarter notes (PPQ); 0 for automatic. */
+double noteLength (BarSubdivision);
+
+/** Which part of the kit plays every note of a bar's chosen note value. */
+enum class SubdivisionVoice { automatic = 0, kick, cymbals, snare, kickAndCymbals };
+
 /** Kinds of bar the generator can play. */
 enum class BarType
 {
@@ -79,6 +97,16 @@ struct GeneratorSettings
     double splash = 0.15;        // splash accents
     double openHats = 0.4;       // open hi-hat barks before backbeats
     bool transitions = true;     // crash when the groove changes section
+
+    // --- Note value per bar (index = bar number in the loop; missing bars are automatic) -----
+    std::vector<BarSubdivision> barSubdivisions;
+    SubdivisionVoice subdivisionVoice = SubdivisionVoice::automatic;
+
+    BarSubdivision subdivisionFor (int bar) const
+    {
+        return juce::isPositiveAndBelow (bar, (int) barSubdivisions.size()) ? barSubdivisions[(size_t) bar]
+                                                                            : BarSubdivision::automatic;
+    }
 };
 
 struct GeneratedHit
@@ -96,6 +124,7 @@ struct BarPlan
     bool fill = false;
     double fillStartPpq = 0.0;   // relative to bar start
     bool crashOnOne = false;
+    BarSubdivision subdivision = BarSubdivision::automatic;
 };
 
 struct GeneratedGroove

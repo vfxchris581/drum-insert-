@@ -13,7 +13,7 @@ namespace
                                 "Cymbals", "Accents", "Variation" };
     const float knobDefaults[] = { 60, 50, 40, 50, 40, 30, 50, 60, 50 };
     const char* choiceIds[] = { "gen_style", "gen_feel", "gen_cymbal", "gen_phrase",
-                                "gen_db_mode", "gen_kick_sub", "gen_burst_len", "gen_ride", "gen_crash", "gen_transitions" };
+                                "gen_db_mode", "gen_kick_sub", "gen_burst_len", "gen_ride", "gen_crash", "gen_transitions", "gen_sub_voice" };
 
     struct SectionKnob { const char* id; const char* name; float def; };
     const SectionKnob sectionKnobs[] = {
@@ -64,6 +64,8 @@ void GeneratorController::addParameters (juce::AudioProcessorValueTreeState::Par
     section->addChild (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { "gen_crash", 1 }, "Crash Placement",
                                                                       juce::StringArray { "Phrase starts", "Every bar", "Every 2 bars", "Section changes", "Off" }, 0));
     section->addChild (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { "gen_transitions", 1 }, "Cymbal Transitions", true));
+    section->addChild (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { "gen_sub_voice", 1 }, "Bar Note Value Played By",
+                                                                      juce::StringArray { "Auto", "Kick", "Cymbals", "Snare", "Kick + cymbals" }, 0));
 
     for (const auto& k : sectionKnobs)
         section->addChild (std::make_unique<juce::AudioParameterFloat> (
@@ -128,7 +130,56 @@ GeneratorSettings GeneratorController::currentSettings() const
     s.splash = value ("gen_splash") / 100.0;
     s.openHats = value ("gen_open_hats") / 100.0;
     s.transitions = value ("gen_transitions") > 0.5;
+    s.subdivisionVoice = (SubdivisionVoice) juce::jlimit (0, 4, (int) value ("gen_sub_voice"));
+    s.barSubdivisions = barSubdivisions;
     return s;
+}
+
+BarSubdivision GeneratorController::getBarSubdivision (int bar) const
+{
+    return juce::isPositiveAndBelow (bar, (int) barSubdivisions.size()) ? barSubdivisions[(size_t) bar] : BarSubdivision::automatic;
+}
+
+void GeneratorController::setBarSubdivision (int bar, BarSubdivision v)
+{
+    if (! juce::isPositiveAndBelow (bar, maxSubdivisionBars) || getBarSubdivision (bar) == v)
+        return;
+    if (bar >= (int) barSubdivisions.size())
+        barSubdivisions.resize ((size_t) bar + 1, BarSubdivision::automatic);
+    barSubdivisions[(size_t) bar] = v;
+    liveDirty = true;
+    sendChangeMessage();
+}
+
+void GeneratorController::setAllBarSubdivisions (BarSubdivision v)
+{
+    barSubdivisions.assign (v == BarSubdivision::automatic ? 0 : (size_t) maxSubdivisionBars, v);
+    liveDirty = true;
+    sendChangeMessage();
+}
+
+juce::String GeneratorController::getBarSubdivisionsText() const
+{
+    juce::StringArray items;
+    for (auto v : barSubdivisions)
+        items.add (juce::String ((int) v));
+    while (! items.isEmpty() && items[items.size() - 1] == "0")
+        items.remove (items.size() - 1);
+    return items.joinIntoString (",");
+}
+
+void GeneratorController::setBarSubdivisionsText (const juce::String& text)
+{
+    barSubdivisions.clear();
+    for (const auto& item : juce::StringArray::fromTokens (text, ",", {}))
+    {
+        if ((int) barSubdivisions.size() >= maxSubdivisionBars)
+            break;
+        const auto v = item.getIntValue();
+        barSubdivisions.push_back (juce::isPositiveAndBelow (v, numBarSubdivisions) ? (BarSubdivision) v : BarSubdivision::automatic);
+    }
+    liveDirty = true;
+    sendChangeMessage();
 }
 
 bool GeneratorController::isLive() const
@@ -246,6 +297,7 @@ juce::ValueTree GeneratorController::toValueTree() const
     t.setProperty ("firstBar", rangeFirstBar, nullptr);
     t.setProperty ("numBars", rangeNumBars, nullptr);
     t.setProperty ("slot", targetSlot, nullptr);
+    t.setProperty ("barNotes", getBarSubdivisionsText(), nullptr);
     return t;
 }
 
@@ -257,6 +309,7 @@ void GeneratorController::restore (const juce::ValueTree& t)
     rangeFirstBar = juce::jmax (0, (int) t.getProperty ("firstBar", 0));
     rangeNumBars = juce::jmax (0, (int) t.getProperty ("numBars", 0));
     targetSlot = juce::jmax (0, (int) t.getProperty ("slot", 0));
+    setBarSubdivisionsText (t.getProperty ("barNotes").toString());
     // Restoring a project sets every parameter; that must not regenerate over the saved notes.
     liveDirty = false;
     suppressLiveUntil = juce::Time::getMillisecondCounter() + 500;

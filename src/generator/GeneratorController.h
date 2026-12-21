@@ -43,6 +43,15 @@ public:
     void setTargetSlot (int slot) { targetSlot = juce::jmax (0, slot); sendChangeMessage(); }
     int getTargetSlot() const noexcept { return targetSlot; }
 
+    /** Note value each bar is built on (bar counted from the start of the loop). Changing it
+        regenerates at once when Live is on; otherwise it applies at the next Generate. */
+    BarSubdivision getBarSubdivision (int bar) const;
+    void setBarSubdivision (int bar, BarSubdivision);
+    void setAllBarSubdivisions (BarSubdivision);
+    juce::String getBarSubdivisionsText() const;            // compact form for projects and presets
+    void setBarSubdivisionsText (const juce::String&);
+    static constexpr int maxSubdivisionBars = 256;
+
     const std::vector<BarPlan>& getLastPlan() const noexcept { return lastPlan; }
     int getLastFirstBar() const noexcept { return lastFirstBar; }
 
@@ -68,6 +77,7 @@ private:
     int seed = 1;
     int rangeFirstBar = 0, rangeNumBars = 0;
     int targetSlot = 0;
+    std::vector<BarSubdivision> barSubdivisions;
     std::vector<BarPlan> lastPlan;
     int lastFirstBar = 0;
 

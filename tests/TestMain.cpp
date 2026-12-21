@@ -30,6 +30,8 @@ static int renderScreenshot (const juce::File& out)
     // A generated groove so the editor has something to show.
     if (auto* style = proc.getParameters().getParameter ("gen_style"))
         style->setValueNotifyingHost (style->convertTo0to1 ((float) di::MetalStyle::death));
+    proc.getGenerator().setBarSubdivision (1, di::BarSubdivision::eighthTriplet);
+    proc.getGenerator().setBarSubdivision (3, di::BarSubdivision::sixteenthTriplet);
     proc.getGenerator().generate();
 
     auto snapshot = [] (juce::Component& c, const juce::File& file)

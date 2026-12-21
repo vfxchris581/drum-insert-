@@ -521,6 +521,8 @@ juce::Result DrumInsertProcessor::savePreset (const juce::String& name)
         if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p); ranged != nullptr && isPresetParameter (ranged->getParameterID()))
             tree.setProperty (ranged->getParameterID(), ranged->convertFrom0to1 (ranged->getValue()), nullptr);
 
+    tree.setProperty ("barNotes", generator->getBarSubdivisionsText(), nullptr);
+
     const auto style = metalStyleNames()[(int) generator->currentSettings().style];
     return library->save (LibraryKind::preset, name, style + " generator + humanize settings", tree);
 }
@@ -530,6 +532,8 @@ juce::Result DrumInsertProcessor::loadPreset (const juce::File& file)
     const auto content = library->load (file);
     if (! content.has_value() || ! content->hasType ("PRESET"))
         return juce::Result::fail ("Not a Drum Insert preset.");
+
+    generator->setBarSubdivisionsText (content->getProperty ("barNotes").toString());
 
     for (int i = 0; i < content->getNumProperties(); ++i)
     {

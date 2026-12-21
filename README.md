@@ -114,6 +114,11 @@ a phase is only "done" when it has working code **and** automated tests.
   SSD set to separate kick / snare / toms / overheads outputs) can go to Main, any of the
   16 Drum Insert outputs, or Off, using the slot's **Outs** menu. By default every output
   follows the slot, so nothing is ever lost. Routing is saved with the project.
+- **Note value per bar**: on the Generator page every bar can be built on its own note value:
+  whole, half, quarter, 8th, 16th or 32nd notes, half/quarter/8th/16th triplets, quintuplets,
+  septuplets, dotted quarters or dotted 8ths. Every generated hit in that bar sits on that grid.
+  **Played by** picks which drums play all of it (kick, cymbals, snare, kick + cymbals, or
+  Auto). Saved with projects and presets.
 - **Fills page**: a generator that writes only drum fills, with a live preview before anything
   is written. Options: 10 fill types (tom run, snare build-up, snare roll, sextuplets, linear,
   blast fill, tom/kick, flammed toms, syncopated accents, cymbal stabs, or automatic), length
